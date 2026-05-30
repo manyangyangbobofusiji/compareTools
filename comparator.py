@@ -254,6 +254,63 @@ def compute_similarity_matrix(vecs1, vecs2):
     return [[cosine_similarity(v1, v2) for v2 in vecs2] for v1 in vecs1]
 
 
+def optimal_matching(sim_matrix):
+    """基于贪心算法的最优段落匹配（一对一）
+
+    将所有 (i, j) 按相似度从高到低排序，逐对匹配，
+    确保每个文件1的段落最多匹配一个文件2的段落，反之亦然。
+
+    返回: [(idx1, idx2, similarity), ...]
+    """
+    n1 = len(sim_matrix)
+    n2 = len(sim_matrix[0]) if n1 > 0 else 0
+    min_n = min(n1, n2)
+
+    # 收集所有配对，按相似度降序排列
+    pairs = []
+    for i in range(n1):
+        for j in range(n2):
+            pairs.append((sim_matrix[i][j], i, j))
+    pairs.sort(reverse=True, key=lambda x: x[0])
+
+    # 贪心选取最优匹配
+    used_i = set()
+    used_j = set()
+    matches = []
+    for sim, i, j in pairs:
+        if len(matches) >= min_n:
+            break
+        if i not in used_i and j not in used_j:
+            matches.append((i, j, sim))
+            used_i.add(i)
+            used_j.add(j)
+
+    return matches
+
+
+def paragraph_max_scores(sim_matrix):
+    """每个段落的最佳匹配分数
+
+    返回:
+        file1_best: 文件1每个段落的最佳匹配 [(best_j, score), ...]
+        file2_best: 文件2每个段落的最佳匹配 [(best_i, score), ...]
+    """
+    n1 = len(sim_matrix)
+    n2 = len(sim_matrix[0]) if n1 > 0 else 0
+
+    file1_best = []
+    for i in range(n1):
+        best_j = max(range(n2), key=lambda j: sim_matrix[i][j])
+        file1_best.append((best_j, sim_matrix[i][best_j]))
+
+    file2_best = []
+    for j in range(n2):
+        best_i = max(range(n1), key=lambda i: sim_matrix[i][j])
+        file2_best.append((best_i, sim_matrix[best_i][j]))
+
+    return file1_best, file2_best
+
+
 # ── 文件信息 ──────────────────────────────────────────────────────
 
 FILE_TYPE_LABELS = {
@@ -309,10 +366,22 @@ def compare_files(path1, path2):
 
     sim_matrix = compute_similarity_matrix(vecs1, vecs2)
 
+    # ── 基于最优匹配的相似度计算（不受顺序影响）──
+    # 获取最优一对一匹配
+    opt_matches = optimal_matching(sim_matrix)
+    # 每个段落的最佳匹配
+    file1_best, file2_best = paragraph_max_scores(sim_matrix)
+
+    # 总体相似度：基于最优匹配的平均值
+    opt_sim = sum(m[2] for m in opt_matches) / len(opt_matches) if opt_matches else 0
+    # 文件1段落最佳匹配的平均值
+    avg_best_f1 = sum(s for _, s in file1_best) / len(file1_best) if file1_best else 0
+    # 全量平均（所有段落对）
     flat_sims = [sim_matrix[i][j] for i in range(len(paras1)) for j in range(len(paras2))]
     overall_sim = sum(flat_sims) / len(flat_sims) if flat_sims else 0
     max_sim = max(flat_sims) if flat_sims else 0
 
+    # 最佳匹配列表
     matches = []
     for i in range(len(paras1)):
         for j in range(len(paras2)):
@@ -326,6 +395,26 @@ def compare_files(path1, path2):
                 }
             )
     matches.sort(key=lambda x: x["similarity"], reverse=True)
+
+    # 最优匹配段落对（已配对，用于逐段对比显示）
+    paired_paras = []
+    for i, j, sim in opt_matches:
+        paired_paras.append(
+            {
+                "idx1": i,
+                "idx2": j,
+                "similarity": round(sim, 4),
+                "para1": paras1[i],
+                "para2": paras2[j],
+            }
+        )
+    paired_paras.sort(key=lambda x: x["idx1"])
+
+    # 未配对的段落（段落数不一致时多余的段落）
+    matched_i = {m[0] for m in opt_matches}
+    matched_j = {m[1] for m in opt_matches}
+    unmatched1 = [{"idx": i, "para": paras1[i]} for i in range(len(paras1)) if i not in matched_i]
+    unmatched2 = [{"idx": j, "para": paras2[j]} for j in range(len(paras2)) if j not in matched_j]
 
     return {
         "file_info_1": info1,
@@ -343,7 +432,15 @@ def compare_files(path1, path2):
         "num_paras1": len(paras1),
         "num_paras2": len(paras2),
         "similarity_matrix": sim_matrix,
-        "overall_similarity": round(overall_sim, 4),
-        "max_similarity": round(max_sim, 4),
+        # 三种相似度指标
+        "overall_similarity": round(opt_sim, 4),       # 最优匹配平均（主指标）
+        "avg_all_pairs": round(overall_sim, 4),         # 全量平均（参考）
+        "max_similarity": round(max_sim, 4),            # 全局最高
+        "avg_best_f1": round(avg_best_f1, 4),           # 文件1每段最佳匹配均值
+        # 匹配结果
+        "optimal_matches": opt_matches,                  # 原始 [(i,j,sim)]
+        "paired_paras": paired_paras,                    # 已配对的段落详情
+        "unmatched_paras_1": unmatched1,                 # 未配对的段落（文件1）
+        "unmatched_paras_2": unmatched2,                 # 未配对的段落（文件2）
         "best_matches": matches[:30],
     }

@@ -1,8 +1,11 @@
 """文件比较工具 - Flask Web 应用"""
 
 import os
+import sys
 import uuid
 import json
+import webbrowser
+import threading
 
 from flask import (
     Flask,
@@ -15,9 +18,30 @@ from flask import (
 
 from comparator import compare_files
 
-app = Flask(__name__)
+# ── 路径处理：支持 PyInstaller 打包 ──────────────────────────────
+def get_templates_dir():
+    if getattr(sys, "frozen", False):
+        return os.path.join(sys._MEIPASS, "templates")
+    return os.path.join(os.path.dirname(__file__), "templates")
+
+
+def get_static_dir():
+    if getattr(sys, "frozen", False):
+        return os.path.join(sys._MEIPASS, "static")
+    return os.path.join(os.path.dirname(__file__), "static")
+
+
+app = Flask(
+    __name__,
+    template_folder=get_templates_dir(),
+    static_folder=get_static_dir(),
+    static_url_path="/static",
+)
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50MB max upload
-app.config["UPLOAD_FOLDER"] = os.path.join(os.path.dirname(__file__), "uploads")
+app.config["UPLOAD_FOLDER"] = os.path.join(
+    os.environ.get("TEMP", os.path.expanduser("~")),
+    "file-compare-uploads",
+)
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 
 
@@ -74,8 +98,13 @@ def compare_text():
     if not text1 or not text2:
         return jsonify({"error": "请提供两段文本"}), 400
 
-    # 模拟文件比较
-    from comparator import split_paragraphs, TfidfVectorizer, compute_similarity_matrix
+    from comparator import (
+        split_paragraphs,
+        TfidfVectorizer,
+        compute_similarity_matrix,
+        optimal_matching,
+        paragraph_max_scores,
+    )
 
     paras1 = split_paragraphs(text1)
     paras2 = split_paragraphs(text2)
@@ -92,8 +121,12 @@ def compare_text():
 
     sim_matrix = compute_similarity_matrix(vecs1, vecs2)
 
-    flat_sims = [sim_matrix[i][j] for i in range(len(paras1)) for j in range(len(paras2))]
-    overall_sim = sum(flat_sims) / len(flat_sims) if flat_sims else 0
+    # 最优匹配
+    opt_matches = optimal_matching(sim_matrix)
+    file1_best, _ = paragraph_max_scores(sim_matrix)
+
+    opt_sim = sum(m[2] for m in opt_matches) / len(opt_matches) if opt_matches else 0
+    avg_best_f1 = sum(s for _, s in file1_best) / len(file1_best) if file1_best else 0
 
     matches = []
     for i in range(len(paras1)):
@@ -109,6 +142,20 @@ def compare_text():
             )
     matches.sort(key=lambda x: x["similarity"], reverse=True)
 
+    # 已匹配段落对
+    paired_paras = []
+    for i, j, sim in opt_matches:
+        paired_paras.append(
+            {
+                "idx1": i,
+                "idx2": j,
+                "similarity": round(sim, 4),
+                "para1": paras1[i],
+                "para2": paras2[j],
+            }
+        )
+    paired_paras.sort(key=lambda x: x["idx1"])
+
     return jsonify(
         {
             "filename1": "文本1",
@@ -121,16 +168,29 @@ def compare_text():
             "paragraphs2": paras2,
             "num_paras1": len(paras1),
             "num_paras2": len(paras2),
-            "overall_similarity": round(overall_sim, 4),
+            "overall_similarity": round(opt_sim, 4),
+            "avg_best_f1": round(avg_best_f1, 4),
             "best_matches": matches[:30],
+            "paired_paras": paired_paras,
         }
     )
 
 
+def open_browser():
+    """延迟打开浏览器"""
+    import time
+    time.sleep(1.5)
+    webbrowser.open("http://127.0.0.1:5000")
+
+
 if __name__ == "__main__":
+    port = 5000
     print("=" * 50)
-    print("  文件比较工具已启动!")
-    print(f"  访问地址: http://127.0.0.1:5000")
+    print("  文件比较工具")
+    print(f"  访问地址: http://127.0.0.1:{port}")
+    print("  浏览器窗口将自动打开...")
     print("  Ctrl+C 停止服务")
     print("=" * 50)
-    app.run(debug=True, host="127.0.0.1", port=5000)
+
+    threading.Thread(target=open_browser, daemon=True).start()
+    app.run(debug=False, host="127.0.0.1", port=port)

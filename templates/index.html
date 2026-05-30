@@ -504,8 +504,11 @@
     <div class="summary-card">
       <div class="similarity-gauge" id="gauge">
         <div class="gauge-value" id="gaugeVal">0%</div>
-        <div class="gauge-label">总体相似度</div>
+        <div class="gauge-label">最优匹配相似度</div>
       </div>
+      <p style="font-size:13px;color:var(--text-secondary);margin:4px 0 -12px">
+        基于段落最优配对，不受顺序影响
+      </p>
       <div class="summary-stats" id="summaryStats"></div>
     </div>
 
@@ -732,10 +735,14 @@
     // Stats
     const fmt1 = data.format1 ? `<span class="format-badge" style="font-size:10px">${data.format1}</span>` : '';
     const fmt2 = data.format2 ? `<span class="format-badge" style="font-size:10px">${data.format2}</span>` : '';
+    const nMatched = Math.min(data.num_paras1, data.num_paras2);
+    const avgBest = data.avg_best_f1 ? (data.avg_best_f1 * 100).toFixed(1) + '%' : '-';
     document.getElementById('summaryStats').innerHTML = `
-      <div class="stat"><div class="num">${data.filename1 || '文件1'}</div><div class="desc">${fmt1} ${data.num_paras1} 段 · ${formatSize(data.size1)}</div></div>
+      <div class="stat"><div class="num">${data.filename1 || '文件1'}</div><div class="desc">${fmt1} ${data.num_paras1} 段</div></div>
       <div class="stat"><div class="num">${(data.max_similarity * 100).toFixed(1)}%</div><div class="desc">最高段落相似度</div></div>
-      <div class="stat"><div class="num">${data.filename2 || '文件2'}</div><div class="desc">${fmt2} ${data.num_paras2} 段 · ${formatSize(data.size2)}</div></div>
+      <div class="stat"><div class="num">${data.filename2 || '文件2'}</div><div class="desc">${fmt2} ${data.num_paras2} 段</div></div>
+      <div class="stat"><div class="num">${avgBest}</div><div class="desc">文件1最佳匹配均值</div></div>
+      <div class="stat"><div class="num">${nMatched}</div><div class="desc">段落配对数量</div></div>
     `;
 
     // Heatmap
@@ -805,39 +812,29 @@
 
   function renderParas(data) {
     const container = document.getElementById('paraList');
-    const p1 = data.paragraphs1 || [];
-    const p2 = data.paragraphs2 || [];
-    const matrix = data.similarity_matrix || [];
-    const n = Math.max(p1.length, p2.length);
+    const paired = data.paired_paras || [];
+
+    if (!paired.length) {
+      container.innerHTML = '<p style="color:var(--text-secondary);padding:16px">无配对段落</p>';
+      return;
+    }
 
     let html = '';
-    for (let k = 0; k < n; k++) {
-      const t1 = p1[k] || '';
-      const t2 = p2[k] || '';
-      let bestSim = 0;
-      if (matrix[k]) {
-        bestSim = Math.max(...matrix[k]);
-      }
-
-      // Also find which paragraph in file2 matches best with this one
-      let bestJ = -1;
-      if (matrix[k]) {
-        let maxV = -1;
-        matrix[k].forEach((v, j) => { if (v > maxV) { maxV = v; bestJ = j; } });
-      }
-      const matchSim = bestJ >= 0 && matrix[k] ? matrix[k][bestJ] : 0;
-
-      const color = simColor(matchSim);
+    paired.forEach((p, k) => {
+      const pct = (p.similarity * 100).toFixed(1);
+      const color = simColor(p.similarity);
       html += `
         <div class="para-row">
-          <div class="para-text">${escHtml(t1) || '<span style="color:var(--text-secondary)">(无)</span>'}</div>
-          <div class="para-score" style="color:${color}">
-            ${t1 && t2 ? (matchSim * 100).toFixed(1) + '%' : '—'}
+          <div class="para-text"><strong style="font-size:11px;color:var(--text-secondary)">段${p.idx1+1}</strong><br>${escHtml(p.para1)}</div>
+          <div class="para-score" style="color:${color};flex-direction:column;gap:2px">
+            <span>${pct}%</span>
+            <span style="font-size:11px;font-weight:400;color:var(--text-secondary)">段${p.idx2+1}</span>
           </div>
-          <div class="para-text">${escHtml(t2) || '<span style="color:var(--text-secondary)">(无)</span>'}</div>
+          <div class="para-text"><strong style="font-size:11px;color:var(--text-secondary)">段${p.idx2+1}</strong><br>${escHtml(p.para2)}</div>
         </div>
       `;
-    }
+    });
+
     container.innerHTML = html;
   }
 
