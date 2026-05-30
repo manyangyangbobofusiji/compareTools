@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>文件比较工具</title>
+<style>
+  :root {
+    --bg: #f0f2f5;
+    --card: #ffffff;
+    --primary: #4f46e5;
+    --primary-light: #eef2ff;
+    --text: #1e293b;
+    --text-secondary: #64748b;
+    --border: #e2e8f0;
+    --success: #22c55e;
+    --warning: #f59e0b;
+    --danger: #ef4444;
+    --shadow: 0 1px 3px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.06);
+    --shadow-lg: 0 10px 25px rgba(0,0,0,.12);
+    --radius: 12px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans SC", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+
+  .header {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: white;
+    padding: 32px 24px;
+    text-align: center;
+  }
+  .header h1 { font-size: 28px; font-weight: 700; letter-spacing: -.5px; }
+  .header p { margin-top: 8px; opacity: .85; font-size: 15px; }
+
+  .container { max-width: 1200px; margin: 0 auto; padding: 24px 16px; }
+
+  /* Upload area */
+  .upload-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+
+  .upload-zone {
+    background: var(--card);
+    border: 2px dashed var(--border);
+    border-radius: var(--radius);
+    padding: 32px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: all .2s;
+    min-height: 200px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+  .upload-zone:hover { border-color: var(--primary); background: var(--primary-light); }
+  .upload-zone.dragover { border-color: var(--primary); background: var(--primary-light); transform: scale(1.02); }
+  .upload-zone.has-file { border-style: solid; border-color: var(--success); }
+  .upload-zone .icon { font-size: 40px; color: var(--text-secondary); margin-bottom: 12px; }
+  .upload-zone .label { font-size: 16px; font-weight: 600; color: var(--text); }
+  .upload-zone .hint { font-size: 13px; color: var(--text-secondary); margin-top: 4px; }
+
+  .vs-badge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--primary);
+    background: var(--card);
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    box-shadow: var(--shadow);
+    align-self: center;
+    flex-shrink: 0;
+  }
+
+  .file-info {
+    display: none;
+    width: 100%;
+    text-align: left;
+    margin-top: 12px;
+  }
+  .upload-zone.has-file .file-info { display: block; }
+  .upload-zone.has-file .icon { display: none; }
+  .upload-zone.has-file .label { display: none; }
+  .upload-zone.has-file .hint { display: none; }
+  .file-info .fname {
+    font-weight: 600;
+    font-size: 15px;
+    color: var(--text);
+    word-break: break-all;
+  }
+  .file-info .fsize {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-top: 2px;
+  }
+  .file-info .fpreview {
+    margin-top: 12px;
+    max-height: 120px;
+    overflow-y: auto;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    background: var(--bg);
+    border-radius: 6px;
+    padding: 10px;
+    white-space: pre-wrap;
+    font-family: "Courier New", monospace;
+  }
+  .file-info .change-btn {
+    margin-top: 8px;
+    font-size: 13px;
+    color: var(--primary);
+    cursor: pointer;
+    border: none;
+    background: none;
+    text-decoration: underline;
+  }
+
+  .format-badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 20px;
+    margin-top: 4px;
+    text-transform: uppercase;
+    letter-spacing: .5px;
+  }
+  .format-badge.text { background: #dbeafe; color: #1d4ed8; }
+  .format-badge.docx  { background: #dbeafe; color: #1d4ed8; }
+  .format-badge.pdf   { background: #fce7f3; color: #be185d; }
+  .format-badge.xlsx  { background: #dcfce7; color: #15803d; }
+  .format-badge.pptx  { background: #fef3c7; color: #b45309; }
+  .format-badge.paste { background: #f3e8ff; color: #7c3aed; }
+
+  .action-row {
+    text-align: center;
+    margin-top: 24px;
+  }
+  .btn-compare {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: white;
+    border: none;
+    padding: 14px 48px;
+    font-size: 17px;
+    font-weight: 600;
+    border-radius: 40px;
+    cursor: pointer;
+    transition: all .2s;
+    box-shadow: 0 4px 15px rgba(79,70,229,.35);
+    opacity: .5;
+    pointer-events: none;
+  }
+  .btn-compare.active { opacity: 1; pointer-events: auto; }
+  .btn-compare.active:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(79,70,229,.45); }
+  .btn-compare:active { transform: translateY(0); }
+  .btn-compare.loading { pointer-events: none; opacity: .7; }
+
+  /* Clipboard text input section */
+  .text-input-row {
+    margin-top: 16px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 16px;
+  }
+  .text-input-wrapper { display: flex; flex-direction: column; gap: 6px; }
+  .text-input-wrapper label { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+  .text-input-wrapper textarea {
+    width: 100%;
+    height: 120px;
+    padding: 10px;
+    font-size: 13px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    resize: vertical;
+    font-family: "Courier New", monospace;
+    background: var(--card);
+  }
+  .text-input-wrapper textarea:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,.15); }
+
+  .mode-toggle {
+    text-align: center;
+    margin: 16px 0;
+  }
+  .mode-toggle button {
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 6px 16px;
+    font-size: 13px;
+    cursor: pointer;
+    color: var(--text-secondary);
+  }
+  .mode-toggle button:first-child { border-radius: 6px 0 0 6px; }
+  .mode-toggle button:last-child { border-radius: 0 6px 6px 0; }
+  .mode-toggle button.active { background: var(--primary); color: white; border-color: var(--primary); }
+  .text-input-row { display: none; }
+  .text-input-row.active { display: grid; }
+  .upload-row.hidden { display: none; }
+
+  /* Results */
+  .results {
+    display: none;
+    margin-top: 32px;
+    animation: fadeIn .4s ease;
+  }
+  .results.visible { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+
+  .summary-card {
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 28px;
+    text-align: center;
+  }
+
+  .similarity-gauge {
+    width: 180px;
+    height: 180px;
+    border-radius: 50%;
+    margin: 0 auto 16px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+  }
+  .similarity-gauge .gauge-value {
+    font-size: 40px;
+    font-weight: 800;
+    line-height: 1;
+  }
+  .similarity-gauge .gauge-label {
+    font-size: 14px;
+    color: var(--text-secondary);
+    margin-top: 4px;
+  }
+
+  .summary-stats {
+    display: flex;
+    justify-content: center;
+    gap: 32px;
+    flex-wrap: wrap;
+    margin-top: 20px;
+  }
+  .summary-stats .stat {
+    text-align: center;
+  }
+  .summary-stats .stat .num { font-size: 22px; font-weight: 700; }
+  .summary-stats .stat .desc { font-size: 13px; color: var(--text-secondary); }
+
+  /* Heatmap */
+  .heatmap-section {
+    margin-top: 24px;
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 24px;
+    overflow-x: auto;
+  }
+  .heatmap-section h3 { font-size: 16px; margin-bottom: 16px; }
+
+  .heatmap-table {
+    border-collapse: collapse;
+    font-size: 11px;
+  }
+  .heatmap-table td, .heatmap-table th {
+    width: 36px;
+    height: 28px;
+    text-align: center;
+    border: 1px solid var(--border);
+    font-size: 10px;
+  }
+  .heatmap-table th {
+    background: var(--bg);
+    font-weight: 600;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 60px;
+  }
+  .heatmap-cell {
+    cursor: pointer;
+    transition: transform .15s;
+  }
+  .heatmap-cell:hover { transform: scale(1.3); outline: 2px solid var(--text); z-index: 2; position: relative; }
+
+  /* Best matches */
+  .matches-section {
+    margin-top: 24px;
+  }
+  .matches-section h3 { font-size: 16px; margin-bottom: 12px; }
+
+  .match-card {
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    margin-bottom: 12px;
+    overflow: hidden;
+  }
+  .match-card .match-score {
+    display: inline-block;
+    padding: 4px 12px;
+    font-weight: 700;
+    font-size: 14px;
+    color: white;
+  }
+  .match-card .match-body {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 12px;
+    padding: 16px;
+  }
+  .match-card .match-para {
+    background: var(--bg);
+    border-radius: 6px;
+    padding: 12px;
+    font-size: 13px;
+    line-height: 1.6;
+    max-height: 120px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    font-family: "Courier New", monospace;
+  }
+  .match-card .match-sep {
+    display: flex;
+    align-items: center;
+    color: var(--text-secondary);
+    font-weight: 600;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+
+  /* Paragraph comparison */
+  .paras-section {
+    margin-top: 24px;
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 24px;
+  }
+  .paras-section h3 { font-size: 16px; margin-bottom: 16px; }
+
+  .para-list {
+    max-height: 400px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .para-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .para-row:last-child { border-bottom: none; }
+  .para-row .para-text {
+    max-height: 80px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    font-family: "Courier New", monospace;
+    font-size: 12px;
+    background: var(--bg);
+    border-radius: 4px;
+    padding: 6px 8px;
+  }
+  .para-row .para-score {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 13px;
+    min-width: 60px;
+    flex-shrink: 0;
+  }
+
+  /* Error */
+  .error-msg {
+    background: #fef2f2;
+    color: var(--danger);
+    border: 1px solid #fecaca;
+    border-radius: 8px;
+    padding: 16px;
+    text-align: center;
+    margin-top: 16px;
+    display: none;
+  }
+
+  /* Spinner */
+  .spinner {
+    display: none;
+    width: 24px;
+    height: 24px;
+    border: 3px solid var(--border);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+    margin: 0 auto 12px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Responsive */
+  @media (max-width: 720px) {
+    .upload-row, .text-input-row { grid-template-columns: 1fr; }
+    .vs-badge { width: 36px; height: 36px; font-size: 16px; align-self: center; }
+    .match-card .match-body { grid-template-columns: 1fr; }
+    .para-row { grid-template-columns: 1fr; }
+    .similarity-gauge { width: 140px; height: 140px; }
+    .similarity-gauge .gauge-value { font-size: 30px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>文件比较工具</h1>
+  <p>上传两个文件，智能分段并提取向量进行语义相似度对比</p>
+</div>
+
+<div class="container">
+  <!-- Mode toggle -->
+  <div class="mode-toggle">
+    <button id="mode-file" class="active" onclick="setMode('file')">上传文件</button>
+    <button id="mode-text" onclick="setMode('text')">粘贴文本</button>
+  </div>
+
+  <!-- File upload mode -->
+  <div id="upload-mode" class="upload-row">
+    <div id="zone1" class="upload-zone" onclick="document.getElementById('file1').click()">
+      <div class="icon">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 16V4m0 0L8 8m4-4l4 4"/><path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+      </div>
+      <div class="label">选择文件 1</div>
+      <div class="hint">点击或拖拽上传</div>
+      <div class="file-info">
+        <div class="fname" id="fname1"></div>
+        <div><span class="format-badge" id="fmt1"></span></div>
+        <div class="fsize" id="fsize1"></div>
+        <div class="fpreview" id="fpreview1"></div>
+        <button class="change-btn" onclick="event.stopPropagation();resetFile(1)">重新选择</button>
+      </div>
+    </div>
+    <input type="file" id="file1" accept=".txt,.md,.py,.js,.ts,.html,.css,.json,.xml,.csv,.docx,.doc,.pdf" style="display:none" onchange="onFileSelect(1, this)">
+    <div class="vs-badge">VS</div>
+    <div id="zone2" class="upload-zone" onclick="document.getElementById('file2').click()">
+      <div class="icon">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 16V4m0 0L8 8m4-4l4 4"/><path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+      </div>
+      <div class="label">选择文件 2</div>
+      <div class="hint">点击或拖拽上传</div>
+      <div class="file-info">
+        <div class="fname" id="fname2"></div>
+        <div><span class="format-badge" id="fmt2"></span></div>
+        <div class="fsize" id="fsize2"></div>
+        <div class="fpreview" id="fpreview2"></div>
+        <button class="change-btn" onclick="event.stopPropagation();resetFile(2)">重新选择</button>
+      </div>
+    </div>
+    <input type="file" id="file2" style="display:none" onchange="onFileSelect(2, this)">
+  </div>
+
+  <!-- Text paste mode -->
+  <div id="text-mode" class="text-input-row">
+    <div class="text-input-wrapper">
+      <label for="text1">文本 1</label>
+      <textarea id="text1" placeholder="在此粘贴第一段文本..."></textarea>
+    </div>
+    <div class="vs-badge" style="align-self:stretch;margin:20px 0">VS</div>
+    <div class="text-input-wrapper">
+      <label for="text2">文本 2</label>
+      <textarea id="text2" placeholder="在此粘贴第二段文本..."></textarea>
+    </div>
+  </div>
+
+  <!-- Action -->
+  <div class="action-row">
+    <button class="btn-compare" id="btnCompare" onclick="doCompare()">开始比较</button>
+  </div>
+
+  <!-- Error -->
+  <div class="error-msg" id="errorMsg"></div>
+
+  <!-- Results -->
+  <div class="results" id="results">
+    <div class="summary-card">
+      <div class="similarity-gauge" id="gauge">
+        <div class="gauge-value" id="gaugeVal">0%</div>
+        <div class="gauge-label">总体相似度</div>
+      </div>
+      <div class="summary-stats" id="summaryStats"></div>
+    </div>
+
+    <div class="heatmap-section">
+      <h3>相似度矩阵热力图</h3>
+      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:12px">
+        行 = 文件1 段落, 列 = 文件2 段落, 颜色越深表示相似度越高
+      </p>
+      <div id="heatmapContainer"></div>
+    </div>
+
+    <div class="matches-section">
+      <h3 top>最佳匹配段落</h3>
+      <div id="matchesContainer"></div>
+    </div>
+
+    <div class="paras-section">
+      <h3>逐段对比明细</h3>
+      <div id="parasContainer">
+        <div class="para-list" id="paraList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const state = { file1: null, file2: null };
+  let mode = 'file';
+
+  function setMode(m) {
+    mode = m;
+    document.getElementById('mode-file').className = m === 'file' ? 'active' : '';
+    document.getElementById('mode-text').className = m === 'text' ? 'active' : '';
+    document.getElementById('upload-mode').className = m === 'file' ? 'upload-row' : 'upload-row hidden';
+    document.getElementById('text-mode').className = m === 'text' ? 'text-input-row active' : 'text-input-row';
+    document.getElementById('results').classList.remove('visible');
+    updateButton();
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1048576).toFixed(1) + ' MB';
+  }
+
+  const FORMAT_LABELS = {
+    docx: 'Word 文档', pdf: 'PDF 文档', xlsx: 'Excel',
+    pptx: 'PPT', txt: '文本', md: 'Markdown',
+    py: 'Python', js: 'JavaScript', ts: 'TypeScript',
+    html: 'HTML', css: 'CSS', json: 'JSON',
+    xml: 'XML', csv: 'CSV', yml: 'YAML', yaml: 'YAML',
+  };
+
+  function getFormatInfo(filename) {
+    const ext = filename.split('.').pop().toLowerCase();
+    const map = {
+      docx: 'docx', doc: 'docx', pdf: 'pdf', xlsx: 'xlsx',
+      pptx: 'pptx', txt: 'text', md: 'text', py: 'text',
+      js: 'text', ts: 'text', html: 'text', css: 'text',
+      json: 'text', xml: 'text', csv: 'text', yml: 'text', yaml: 'text',
+    };
+    return { fmt: map[ext] || 'text', label: FORMAT_LABELS[ext] || ext.toUpperCase() };
+  }
+
+  function isBinaryExt(filename) {
+    const ext = filename.split('.').pop().toLowerCase();
+    return ['docx', 'doc', 'pdf', 'xlsx', 'pptx'].includes(ext);
+  }
+
+  function onFileSelect(idx, input) {
+    if (!input.files || !input.files[0]) return;
+    const file = input.files[0];
+    state['file' + idx] = file;
+
+    const zone = document.getElementById('zone' + idx);
+    zone.classList.add('has-file');
+
+    const finfo = getFormatInfo(file.name);
+    document.getElementById('fname' + idx).textContent = file.name;
+    document.getElementById('fsize' + idx).textContent = formatSize(file.size);
+    document.getElementById('fmt' + idx).textContent = finfo.label;
+    document.getElementById('fmt' + idx).className = 'format-badge ' + finfo.fmt;
+
+    // Preview: only for non-binary files
+    const previewEl = document.getElementById('fpreview' + idx);
+    if (isBinaryExt(file.name)) {
+      previewEl.textContent = '（二进制文件，将在服务端解析后显示结果）';
+      previewEl.style.fontStyle = 'italic';
+      updateButton();
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const text = e.target.result;
+      previewEl.textContent = text.slice(0, 500);
+    };
+    reader.readAsText(file);
+    updateButton();
+  }
+
+  function resetFile(idx) {
+    state['file' + idx] = null;
+    document.getElementById('zone' + idx).classList.remove('has-file');
+    document.getElementById('file' + idx).value = '';
+    document.getElementById('results').classList.remove('visible');
+    updateButton();
+  }
+
+  function updateButton() {
+    const btn = document.getElementById('btnCompare');
+    if (mode === 'file') {
+      btn.classList.toggle('active', !!(state.file1 && state.file2));
+    } else {
+      const t1 = document.getElementById('text1').value.trim();
+      const t2 = document.getElementById('text2').value.trim();
+      btn.classList.toggle('active', !!(t1 && t2));
+    }
+  }
+
+  // Also listen to textarea input
+  document.getElementById('text1').addEventListener('input', updateButton);
+  document.getElementById('text2').addEventListener('input', updateButton);
+
+  // Drag and drop support
+  ['zone1', 'zone2'].forEach((id, idx) => {
+    const el = document.getElementById(id);
+    el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('dragover'); });
+    el.addEventListener('dragleave', () => el.classList.remove('dragover'));
+    el.addEventListener('drop', e => {
+      e.preventDefault();
+      el.classList.remove('dragover');
+      const files = e.dataTransfer.files;
+      if (files.length) {
+        const input = document.getElementById('file' + (idx + 1));
+        input.files = files;
+        onFileSelect(idx + 1, input);
+      }
+    });
+  });
+
+  // --- Comparison ---
+  async function doCompare() {
+    const btn = document.getElementById('btnCompare');
+    if (!btn.classList.contains('active')) return;
+    btn.classList.add('loading');
+    btn.textContent = '比较中...';
+    document.getElementById('errorMsg').style.display = 'none';
+    document.getElementById('results').classList.remove('visible');
+
+    try {
+      let data;
+      if (mode === 'file') {
+        const fd = new FormData();
+        fd.append('file1', state.file1);
+        fd.append('file2', state.file2);
+        const resp = await fetch('/compare', { method: 'POST', body: fd });
+        data = await resp.json();
+      } else {
+        const resp = await fetch('/compare-text', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text1: document.getElementById('text1').value,
+            text2: document.getElementById('text2').value,
+          }),
+        });
+        data = await resp.json();
+      }
+
+      if (data.error) {
+        showError(data.error);
+        return;
+      }
+      renderResults(data);
+    } catch (e) {
+      showError('请求失败: ' + e.message);
+    } finally {
+      btn.classList.remove('loading');
+      btn.textContent = '开始比较';
+    }
+  }
+
+  function showError(msg) {
+    const el = document.getElementById('errorMsg');
+    el.textContent = msg;
+    el.style.display = 'block';
+  }
+
+  function hexToRgba(hex, alpha) {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  function simColor(sim) {
+    // red -> yellow -> green based on similarity
+    if (sim < 0.3) {
+      const t = sim / 0.3;
+      return `rgb(${239 + Math.round(t * 16)}, ${68 + Math.round(t * 124)}, ${68 + Math.round(t * (65 - 68))})`;
+    } else if (sim < 0.6) {
+      const t = (sim - 0.3) / 0.3;
+      return `rgb(${255}, ${192 + Math.round(t * 63)}, ${0})`;
+    } else {
+      const t = Math.min(1, (sim - 0.6) / 0.4);
+      return `rgb(${255 - Math.round(t * 200)}, ${255 - Math.round(t * 60)}, ${0})`;
+    }
+    // Simplified: HSL-based
+    const hue = 120 * sim; // 0=red, 120=green
+    return `hsl(${hue}, 80%, ${50 + 20 * (1 - sim)}%)`;
+  }
+
+  function renderResults(data) {
+    document.getElementById('results').classList.add('visible');
+
+    // Gauge
+    const pct = (data.overall_similarity * 100).toFixed(1);
+    document.getElementById('gaugeVal').textContent = pct + '%';
+    const hue = 120 * data.overall_similarity;
+    const gauge = document.getElementById('gauge');
+    gauge.style.background = `conic-gradient(hsl(${hue}, 80%, 50%) ${pct}%, #e2e8f0 ${pct}%)`;
+
+    // Stats
+    const fmt1 = data.format1 ? `<span class="format-badge" style="font-size:10px">${data.format1}</span>` : '';
+    const fmt2 = data.format2 ? `<span class="format-badge" style="font-size:10px">${data.format2}</span>` : '';
+    document.getElementById('summaryStats').innerHTML = `
+      <div class="stat"><div class="num">${data.filename1 || '文件1'}</div><div class="desc">${fmt1} ${data.num_paras1} 段 · ${formatSize(data.size1)}</div></div>
+      <div class="stat"><div class="num">${(data.max_similarity * 100).toFixed(1)}%</div><div class="desc">最高段落相似度</div></div>
+      <div class="stat"><div class="num">${data.filename2 || '文件2'}</div><div class="desc">${fmt2} ${data.num_paras2} 段 · ${formatSize(data.size2)}</div></div>
+    `;
+
+    // Heatmap
+    renderHeatmap(data);
+
+    // Best matches
+    renderMatches(data);
+
+    // Paragraph list
+    renderParas(data);
+  }
+
+  function renderHeatmap(data) {
+    const container = document.getElementById('heatmapContainer');
+    const n1 = data.num_paras1;
+    const n2 = data.num_paras2;
+
+    if (n1 > 100 || n2 > 100) {
+      container.innerHTML = `<p style="color:var(--text-secondary);font-size:13px">段落数量较多 (${n1}×${2})，已跳过矩阵渲染</p>`;
+      return;
+    }
+
+    let html = '<table class="heatmap-table"><tr><th></th>';
+    for (let j = 0; j < Math.min(n2, 40); j++) {
+      html += `<th title="文件2 段落 ${j+1}">${j+1}</th>`;
+    }
+    html += '</tr>';
+
+    const matrix = data.similarity_matrix || [];
+    for (let i = 0; i < Math.min(n1, 40); i++) {
+      html += `<tr><th title="文件1 段落 ${i+1}">${i+1}</th>`;
+      for (let j = 0; j < Math.min(n2, 40); j++) {
+        const sim = matrix[i] ? matrix[i][j] : 0;
+        const bg = simColor(sim);
+        html += `<td class="heatmap-cell" style="background:${bg}" title="段${i+1} ↔ 段${j+1}: ${(sim*100).toFixed(1)}%">${(sim*100).toFixed(0)}</td>`;
+      }
+      html += '</tr>';
+    }
+    html += '</table>';
+    container.innerHTML = html;
+  }
+
+  function renderMatches(data) {
+    const container = document.getElementById('matchesContainer');
+    const matches = data.best_matches || [];
+
+    if (!matches.length) {
+      container.innerHTML = '<p style="color:var(--text-secondary)">无匹配结果</p>';
+      return;
+    }
+
+    container.innerHTML = matches.slice(0, 15).map((m, idx) => {
+      const pct = (m.similarity * 100).toFixed(1);
+      const bg = simColor(m.similarity);
+      return `
+        <div class="match-card">
+          <div class="match-score" style="background:${bg}">#${idx+1} ${pct}%</div>
+          <div class="match-body">
+            <div class="match-para">${escHtml(m.para1)}</div>
+            <div class="match-sep">↔</div>
+            <div class="match-para">${escHtml(m.para2)}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderParas(data) {
+    const container = document.getElementById('paraList');
+    const p1 = data.paragraphs1 || [];
+    const p2 = data.paragraphs2 || [];
+    const matrix = data.similarity_matrix || [];
+    const n = Math.max(p1.length, p2.length);
+
+    let html = '';
+    for (let k = 0; k < n; k++) {
+      const t1 = p1[k] || '';
+      const t2 = p2[k] || '';
+      let bestSim = 0;
+      if (matrix[k]) {
+        bestSim = Math.max(...matrix[k]);
+      }
+
+      // Also find which paragraph in file2 matches best with this one
+      let bestJ = -1;
+      if (matrix[k]) {
+        let maxV = -1;
+        matrix[k].forEach((v, j) => { if (v > maxV) { maxV = v; bestJ = j; } });
+      }
+      const matchSim = bestJ >= 0 && matrix[k] ? matrix[k][bestJ] : 0;
+
+      const color = simColor(matchSim);
+      html += `
+        <div class="para-row">
+          <div class="para-text">${escHtml(t1) || '<span style="color:var(--text-secondary)">(无)</span>'}</div>
+          <div class="para-score" style="color:${color}">
+            ${t1 && t2 ? (matchSim * 100).toFixed(1) + '%' : '—'}
+          </div>
+          <div class="para-text">${escHtml(t2) || '<span style="color:var(--text-secondary)">(无)</span>'}</div>
+        </div>
+      `;
+    }
+    container.innerHTML = html;
+  }
+
+  function escHtml(str) {
+    if (!str) return '';
+    return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+</script>
+</body>
+</html>
