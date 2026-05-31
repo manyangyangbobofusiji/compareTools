@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>文件比较工具</title>
+<title>文件比较工具 v2.1</title>
 <style>
   :root {
     --bg: #f0f2f5;
@@ -221,6 +221,26 @@
   .results.visible { display: block; }
   @keyframes fadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 
+  .export-section {
+    margin-top: 24px;
+    text-align: center;
+  }
+  .btn-export {
+    background: linear-gradient(135deg, #22c55e, #16a34a);
+    color: white;
+    border: none;
+    padding: 12px 32px;
+    font-size: 15px;
+    font-weight: 600;
+    border-radius: 40px;
+    cursor: pointer;
+    transition: all .2s;
+    box-shadow: 0 4px 12px rgba(34,197,94,.3);
+  }
+  .btn-export:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(34,197,94,.4); }
+  .btn-export:active { transform: translateY(0); }
+  .btn-export.loading { opacity: .7; pointer-events: none; }
+
   .summary-card {
     background: var(--card);
     border-radius: var(--radius);
@@ -297,11 +317,80 @@
   }
   .heatmap-cell {
     cursor: pointer;
-    transition: transform .15s;
+    transition: all .15s;
+    position: relative;
   }
-  .heatmap-cell:hover { transform: scale(1.3); outline: 2px solid var(--text); z-index: 2; position: relative; }
+  .heatmap-cell:hover { transform: scale(1.3); outline: 2px solid var(--text); z-index: 2; }
+  .heatmap-cell.selected {
+    outline: 3px solid #4f46e5;
+    outline-offset: 2px;
+    z-index: 3;
+    transform: scale(1.1);
+  }
 
-  /* Best matches */
+  .para-highlight {
+    background: #fef3c7 !important;
+    border-left: 4px solid #f59e0b !important;
+  }
+
+  /* Color legend */
+  .color-legend {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 16px;
+    flex-wrap: wrap;
+    font-size: 13px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend-color {
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+  }
+
+  /* Compare detail section */
+  .compare-detail-section {
+    margin-top: 24px;
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 24px;
+  }
+  .compare-detail-content {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+  }
+  .compare-panel {
+    background: var(--bg);
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  .compare-panel-body {
+    padding: 16px;
+    font-family: "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    max-height: 300px;
+    overflow-y: auto;
+    background: white;
+  }
+  .match-highlight {
+    background-color: #fef3c7;
+    color: #dc2626;
+    padding: 1px 3px;
+    border-radius: 2px;
+  }
+  .match-normal {
+    color: #374151;
+  }
   .matches-section {
     margin-top: 24px;
   }
@@ -501,6 +590,10 @@
 
   <!-- Results -->
   <div class="results" id="results">
+    <div class="export-section">
+      <button class="btn-export" id="btnExport" onclick="doExport()">📊 导出 Excel 报告</button>
+    </div>
+
     <div class="summary-card">
       <div class="similarity-gauge" id="gauge">
         <div class="gauge-value" id="gaugeVal">0%</div>
@@ -521,8 +614,34 @@
     </div>
 
     <div class="matches-section">
-      <h3 top>最佳匹配段落</h3>
+      <h3>最佳匹配段落</h3>
       <div id="matchesContainer"></div>
+    </div>
+
+    <!-- 热力图点击后的详细对比展示区域 -->
+    <div class="compare-detail-section" id="compareDetail" style="display:none;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+        <h3>段落详细对比</h3>
+        <button onclick="closeCompareDetail()" style="padding:6px 16px;font-size:13px;background:#e2e8f0;border:none;border-radius:6px;cursor:pointer;">关闭</button>
+      </div>
+      <div class="compare-detail-content">
+        <div class="compare-panel">
+          <div class="compare-panel-header" style="background:#4f46e5;color:white;padding:10px;border-radius:8px 8px 0 0;">
+            <span style="font-weight:600">文件1 - 段落 <span id="detailPara1Idx"></span></span>
+          </div>
+          <div class="compare-panel-body" id="detailPara1"></div>
+        </div>
+        <div class="compare-panel">
+          <div class="compare-panel-header" style="background:#7c3aed;color:white;padding:10px;border-radius:8px 8px 0 0;">
+            <span style="font-weight:600">文件2 - 段落 <span id="detailPara2Idx"></span></span>
+          </div>
+          <div class="compare-panel-body" id="detailPara2"></div>
+        </div>
+      </div>
+      <div style="margin-top:16px;padding:12px;background:#f8fafc;border-radius:8px;">
+        <span style="font-weight:600">相似度：</span>
+        <span id="detailSimilarity" style="font-size:20px;font-weight:700;"></span>
+      </div>
     </div>
 
     <div class="paras-section">
@@ -537,6 +656,7 @@
 <script>
   const state = { file1: null, file2: null };
   let mode = 'file';
+  let currentResult = null;
 
   function setMode(m) {
     mode = m;
@@ -706,23 +826,129 @@
   }
 
   function simColor(sim) {
-    // red -> yellow -> green based on similarity
-    if (sim < 0.3) {
-      const t = sim / 0.3;
-      return `rgb(${239 + Math.round(t * 16)}, ${68 + Math.round(t * 124)}, ${68 + Math.round(t * (65 - 68))})`;
-    } else if (sim < 0.6) {
+    // 高相似度红色系, 中相似度橙色系, 低相似度绿色系
+    if (sim >= 0.9) {
+      // 高相似度 - 红色系 (深红到鲜红)
+      const t = (sim - 0.9) / 0.1;
+      return `rgb(${180 + Math.round(t * 79)}, ${30 + Math.round(t * 38)}, ${30 + Math.round(t * 38)})`;
+    } else if (sim >= 0.6) {
+      // 中高相似度 - 橙红色系
+      const t = (sim - 0.6) / 0.3;
+      return `rgb(${230 + Math.round(t * 25)}, ${80 + Math.round(t * 60)}, ${20 + Math.round(t * 30)})`;
+    } else if (sim >= 0.3) {
+      // 中相似度 - 橙色系
       const t = (sim - 0.3) / 0.3;
-      return `rgb(${255}, ${192 + Math.round(t * 63)}, ${0})`;
+      return `rgb(${255}, ${150 + Math.round(t * 60)}, ${20 + Math.round(t * 40)})`;
     } else {
-      const t = Math.min(1, (sim - 0.6) / 0.4);
-      return `rgb(${255 - Math.round(t * 200)}, ${255 - Math.round(t * 60)}, ${0})`;
+      // 低相似度 - 绿色系
+      const t = sim / 0.3;
+      return `rgb(${40 + Math.round(t * 80)}, ${160 + Math.round(t * 95)}, ${50 + Math.round(t * 50)})`;
     }
-    // Simplified: HSL-based
-    const hue = 120 * sim; // 0=red, 120=green
-    return `hsl(${hue}, 80%, ${50 + 20 * (1 - sim)}%)`;
+  }
+
+  function clearHighlights() {
+    document.querySelectorAll('.para-highlight').forEach(el => el.classList.remove('para-highlight'));
+    document.querySelectorAll('.heatmap-cell.selected').forEach(el => el.classList.remove('selected'));
+  }
+
+  function highlightCells(rowIdx, colIdx) {
+    clearHighlights();
+    
+    // 高亮热力图单元格
+    document.querySelectorAll('.heatmap-cell').forEach((cell, idx) => {
+      const cellRow = Math.floor(idx / Math.min(currentResult?.num_paras2 || 40, 40));
+      const cellCol = idx % Math.min(currentResult?.num_paras2 || 40, 40);
+      if (cellRow === rowIdx && cellCol === colIdx) {
+        cell.classList.add('selected');
+      }
+    });
+    
+    // 获取两个段落的内容
+    const para1 = currentResult?.paragraphs1?.[rowIdx] || '';
+    const para2 = currentResult?.paragraphs2?.[colIdx] || '';
+    
+    // 获取相似度
+    const matrix = currentResult?.similarity_matrix || [];
+    const similarity = matrix[rowIdx] ? matrix[rowIdx][colIdx] : 0;
+    
+    // 显示详细对比区域
+    showCompareDetail(rowIdx, colIdx, para1, para2, similarity);
+  }
+
+  function showCompareDetail(idx1, idx2, para1, para2, similarity) {
+    // 设置段落索引
+    document.getElementById('detailPara1Idx').textContent = idx1 + 1;
+    document.getElementById('detailPara2Idx').textContent = idx2 + 1;
+    
+    // 设置相似度
+    const pct = (similarity * 100).toFixed(1);
+    const color = simColor(similarity);
+    document.getElementById('detailSimilarity').textContent = pct + '%';
+    document.getElementById('detailSimilarity').style.color = color;
+    
+    // 高亮显示相同部分
+    document.getElementById('detailPara1').innerHTML = highlightCommonParts(para1, para2);
+    document.getElementById('detailPara2').innerHTML = highlightCommonParts(para2, para1);
+    
+    // 显示对比区域并滚动到该区域
+    const detailSection = document.getElementById('compareDetail');
+    detailSection.style.display = 'block';
+    detailSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function closeCompareDetail() {
+    document.getElementById('compareDetail').style.display = 'none';
+    clearHighlights();
+  }
+
+  function highlightCommonParts(text, compareText) {
+    if (!text || !compareText) {
+      return escHtml(text || '') || '<span class="match-normal"></span>';
+    }
+    
+    const textChars = text.split('');
+    const isMatched = new Array(textChars.length).fill(false);
+    
+    const minMatchLen = 2;
+    for (let i = 0; i < textChars.length - minMatchLen + 1; i++) {
+      for (let len = Math.min(20, textChars.length - i); len >= minMatchLen; len--) {
+        const substring = textChars.slice(i, i + len).join('');
+        if (compareText.includes(substring)) {
+          for (let j = i; j < i + len; j++) {
+            isMatched[j] = true;
+          }
+          i += len - 1;
+          break;
+        }
+      }
+    }
+    
+    let result = '';
+    let inMatch = false;
+    for (let i = 0; i < textChars.length; i++) {
+      const char = textChars[i];
+      const matched = isMatched[i];
+      
+      if (matched && !inMatch) {
+        result += '<span class="match-highlight">';
+        inMatch = true;
+      } else if (!matched && inMatch) {
+        result += '</span>';
+        inMatch = false;
+      }
+      
+      result += escHtml(char);
+    }
+    
+    if (inMatch) {
+      result += '</span>';
+    }
+    
+    return result;
   }
 
   function renderResults(data) {
+    currentResult = data;
     document.getElementById('results').classList.add('visible');
 
     // Gauge
@@ -761,7 +987,7 @@
     const n2 = data.num_paras2;
 
     if (n1 > 100 || n2 > 100) {
-      container.innerHTML = `<p style="color:var(--text-secondary);font-size:13px">段落数量较多 (${n1}×${2})，已跳过矩阵渲染</p>`;
+      container.innerHTML = `<p style="color:var(--text-secondary);font-size:13px">段落数量较多 (${n1}×${n2})，已跳过矩阵渲染</p>`;
       return;
     }
 
@@ -777,11 +1003,32 @@
       for (let j = 0; j < Math.min(n2, 40); j++) {
         const sim = matrix[i] ? matrix[i][j] : 0;
         const bg = simColor(sim);
-        html += `<td class="heatmap-cell" style="background:${bg}" title="段${i+1} ↔ 段${j+1}: ${(sim*100).toFixed(1)}%">${(sim*100).toFixed(0)}</td>`;
+        html += `<td class="heatmap-cell" style="background:${bg}" title="段${i+1} ↔ 段${j+1}: ${(sim*100).toFixed(1)}%" onclick="highlightCells(${i}, ${j})">${(sim*100).toFixed(0)}</td>`;
       }
       html += '</tr>';
     }
     html += '</table>';
+    
+    // 添加颜色图例
+    html += `
+      <div class="color-legend">
+        <span style="font-weight:600;color:var(--text-secondary)">相似度颜色：</span>
+        <div class="legend-item">
+          <div class="legend-color" style="background:rgb(255, 100, 100)"></div>
+          <span>高相似度 (≥90%)</span>
+        </div>
+        <div class="legend-item">
+          <div class="legend-color" style="background:rgb(255, 200, 60)"></div>
+          <span>中相似度 (30%-90%)</span>
+        </div>
+        <div class="legend-item">
+          <div class="legend-color" style="background:rgb(120, 255, 100)"></div>
+          <span>低相似度 (&lt;30%)</span>
+        </div>
+        <span style="color:var(--text-secondary);margin-left:auto;font-size:12px">点击单元格可高亮显示对应段落</span>
+      </div>
+    `;
+    
     container.innerHTML = html;
   }
 
@@ -841,6 +1088,68 @@
   function escHtml(str) {
     if (!str) return '';
     return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  // 点击页面空白处清除高亮
+  document.addEventListener('click', function(e) {
+    const target = e.target;
+    if (!target.classList.contains('heatmap-cell') && 
+        !target.closest('.heatmap-table') &&
+        !target.classList.contains('para-text') &&
+        !target.closest('.para-row')) {
+      clearHighlights();
+    }
+  });
+
+  async function doExport() {
+    if (!currentResult || !currentResult.cache_id) {
+      showError('请先进行文件比较');
+      return;
+    }
+
+    const btn = document.getElementById('btnExport');
+    btn.classList.add('loading');
+    const originalText = btn.textContent;
+    btn.textContent = '正在生成报告...';
+
+    try {
+      const resp = await fetch('/export-excel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cache_id: currentResult.cache_id }),
+      });
+
+      if (!resp.ok) {
+        const err = await resp.json();
+        throw new Error(err.error || '导出失败');
+      }
+
+      // 下载文件
+      const blob = await resp.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = url;
+      
+      // 获取文件名
+      const disp = resp.headers.get('Content-Disposition');
+      let filename = 'file_comparison_report.xlsx';
+      if (disp && disp.indexOf('filename=') !== -1) {
+        filename = disp.split('filename=')[1].replace(/"/g, '');
+      }
+      a.download = filename;
+      
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      
+    } catch (e) {
+      showError('导出失败: ' + e.message);
+    } finally {
+      btn.classList.remove('loading');
+      btn.textContent = originalText;
+    }
   }
 </script>
 </body>

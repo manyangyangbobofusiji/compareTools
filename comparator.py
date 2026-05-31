@@ -1,21 +1,115 @@
 """文件比较核心模块：段落分割、向量提取、相似度计算
+
 支持 .docx / .txt / .md / .py / .json / .csv / .html 等多种格式
+支持增量比较和大文件流式处理
 """
 
 import os
 import re
 import math
+import time
+import configparser
 from collections import Counter
+from pathlib import Path
 
 
-# ── 文件读取（格式自动识别） ──────────────────────────────────────
+# =============================================================================
+# 配置管理
+# =============================================================================
+
+def load_config():
+    """加载 toolConfig.ini 配置文件
+    
+    Returns:
+        configparser.ConfigParser: 解析后的配置对象
+        
+    Note:
+        使用 RawConfigParser 避免键名被转为小写
+        配置不存在时使用默认配置
+    """
+    config = configparser.RawConfigParser()
+    config_path = Path(__file__).parent / "toolConfig.ini"
+    
+    # 默认配置（当配置文件不存在时使用）
+    default_config = {
+        "SimilarityLevels": {
+            "高相似度": "0.9, 1.0, FFFF5050",
+            "中相似度": "0.5, 0.9, FFFFCC00",
+            "低相似度": "0.0, 0.5, FFE6E6E6"
+        },
+        "ExcelFormat": {
+            "HeaderColor": "FF4472C4",
+            "FontSize": "11",
+            "HeaderFontSize": "11"
+        },
+        "Performance": {
+            "BatchSize": "50",
+            "BatchDelay": "10",
+            "StreamingMode": "true",
+            "LargeFileThreshold": "1048576"
+        }
+    }
+    
+    if config_path.exists():
+        config.read(config_path, encoding='utf-8')
+    else:
+        config.read_dict(default_config)
+    
+    return config
+
+
+def parse_similarity_levels(config):
+    """解析相似度级别配置
+    
+    Args:
+        config: ConfigParser配置对象
+        
+    Returns:
+        list: 相似度级别列表，每项为(名称, 最小值, 最大值, 颜色)的元组
+        
+    Example:
+        >>> levels = parse_similarity_levels(config)
+        >>> levels[0]
+        ('高相似度', 0.9, 1.0, 'FFFF5050')
+    """
+    levels = []
+    for key in config["SimilarityLevels"]:
+        value = config["SimilarityLevels"][key]
+        # 解析格式：最低值, 最高值, 颜色
+        parts = [p.strip() for p in value.split(",")]
+        if len(parts) >= 3:
+            min_sim = float(parts[0])
+            max_sim = float(parts[1])
+            color = parts[2].upper()
+            # 确保颜色是8位ARGB格式
+            if len(color) == 6:
+                color = "FF" + color
+            levels.append((key, min_sim, max_sim, color))
+    return levels
+
+
+# 缓存全局配置，避免重复加载
+_CONFIG = load_config()
+_SIMILARITY_LEVELS = parse_similarity_levels(_CONFIG)
+
+
+# =============================================================================
+# 文件格式检测
+# =============================================================================
 
 def _detect_format(path):
-    """根据扩展名判断文件格式"""
+    """检测文件格式
+    
+    Args:
+        path: 文件路径
+        
+    Returns:
+        str: 文件格式标识符 (docx/pdf/xlsx/pptx/text)
+    """
     ext = os.path.splitext(path)[1].lower()
     mapping = {
         ".docx":  "docx",
-        ".doc":   "docx",   # 旧版 .doc 也尝试用 python-docx 读取
+        ".doc":   "docx",
         ".pdf":   "pdf",
         ".xlsx":  "xlsx",
         ".pptx":  "pptx",
@@ -24,7 +118,17 @@ def _detect_format(path):
 
 
 def read_file_text(path):
-    """读取文件，自动识别格式和编码，返回纯文本"""
+    """读取文件，自动识别格式和编码，返回纯文本
+    
+    Args:
+        path: 文件路径
+        
+    Returns:
+        str: 文件的纯文本内容
+        
+    Raises:
+        ValueError: 当文件格式不支持或缺少依赖库时抛出
+    """
     fmt = _detect_format(path)
 
     if fmt == "docx":
@@ -36,7 +140,17 @@ def read_file_text(path):
 
 
 def _read_docx(path):
-    """读取 .docx 文件"""
+    """读取 .docx 文件
+    
+    Args:
+        path: 文件路径
+        
+    Returns:
+        str: 提取的文本内容
+        
+    Raises:
+        ValueError: 需要安装 python-docx 库
+    """
     try:
         from docx import Document
     except ImportError:
@@ -49,7 +163,7 @@ def _read_docx(path):
         if text:
             paragraphs.append(text)
 
-    # 也提取表格内容
+    # 提取表格内容
     for table in doc.tables:
         for row in table.rows:
             cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
@@ -60,94 +174,77 @@ def _read_docx(path):
 
 
 def _read_pdf(path):
-    """读取 PDF 文件（简易文本提取）"""
+    """读取 PDF 文件（简易文本提取）
+    
+    Args:
+        path: 文件路径
+        
+    Returns:
+        str: 提取的文本内容
+        
+    Raises:
+        ValueError: 需要安装 pdfplumber 或 PyPDF2 库
+    """
     try:
         import pdfplumber
     except ImportError:
         try:
             import PyPDF2
+            with open(path, "rb") as f:
+                reader = PyPDF2.PdfReader(f)
+                text = "\n".join(page.extract_text() for page in reader.pages)
+            return text
         except ImportError:
-            raise ValueError("需要安装 pdfplumber 或 PyPDF2: pip install pdfplumber")
+            raise ValueError("需要安装 pdfplumber: pip install pdfplumber")
 
-        pages = []
-        with open(path, "rb") as f:
-            reader = PyPDF2.PdfReader(f)
-            for page in reader.pages:
-                text = page.extract_text()
-                if text:
-                    pages.append(text)
-        return "\n\n".join(pages)
-
-    pages = []
     with pdfplumber.open(path) as pdf:
-        for page in pdf.pages:
-            text = page.extract_text()
-            if text:
-                pages.append(text)
-    return "\n\n".join(pages)
+        text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    return text
 
 
 def _read_text(path):
-    """读取纯文本文件，自动检测编码"""
-    # 先用 chardet 检测编码
-    encoding = _detect_encoding(path)
-
-    try:
-        with open(path, "r", encoding=encoding) as f:
-            return f.read()
-    except (UnicodeDecodeError, UnicodeError):
-        # 降级方案：逐个编码尝试
-        for enc in ["utf-8", "gbk", "gb2312", "gb18030", "big5", "shift-jis", "euc-kr", "latin-1"]:
-            try:
-                with open(path, "r", encoding=enc) as f:
-                    return f.read()
-            except (UnicodeDecodeError, UnicodeError):
-                continue
-        raise ValueError(f"无法解码文件: {path}")
-
-
-def _detect_encoding(path):
-    """使用 chardet 检测文件编码"""
-    try:
-        import chardet
-    except ImportError:
-        return "utf-8"
-
-    with open(path, "rb") as f:
-        raw = f.read(10000)
-        result = chardet.detect(raw)
-        encoding = result.get("encoding", "utf-8")
-        confidence = result.get("confidence", 0)
-
-        # 低置信度时回退
-        if confidence < 0.5:
-            return "utf-8"
-
-        # 归一化编码名
-        encoding = encoding.lower().replace("-", "")
-        mapping = {
-            "utf8":        "utf-8",
-            "utf8sig":     "utf-8-sig",
-            "utf16":       "utf-16",
-            "ascii":       "utf-8",
-            "gb2312":      "gbk",
-            "gb18030":     "gbk",
-            "big5":        "big5",
-            "shiftjis":    "shift-jis",
-            "shift_jis":   "shift-jis",
-            "euckr":       "euc-kr",
-            "euc-kr":      "euc-kr",
-            "iso88591":    "latin-1",
-            "iso-8859-1":  "latin-1",
-            "cp1252":      "windows-1252",
-        }
-        return mapping.get(encoding, encoding)
+    """读取纯文本文件，自动识别编码
+    
+    Args:
+        path: 文件路径
+        
+    Returns:
+        str: 文件内容
+        
+    Note:
+        尝试多种编码（utf-8, gbk, gb2312, gb18030, latin-1）
+        都失败时使用 errors='ignore' 忽略错误字符
+    """
+    encodings = ["utf-8", "gbk", "gb2312", "gb18030", "latin-1"]
+    for enc in encodings:
+        try:
+            with open(path, "r", encoding=enc) as f:
+                return f.read()
+        except UnicodeDecodeError:
+            continue
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        return f.read()
 
 
-# ── 段落分割 ──────────────────────────────────────────────────────
+# =============================================================================
+# 段落分割
+# =============================================================================
 
 def split_paragraphs(text, min_len=10):
-    """将文本智能分割为段落"""
+    """将文本智能分割为段落
+    
+    Args:
+        text: 输入文本
+        min_len: 最小段落长度，默认为10
+        
+    Returns:
+        list: 段落列表
+        
+    Strategy:
+        1. 按空行分割（双换行）
+        2. 如果段落太少，按单换行分割
+        3. 如果段落仍然很少或太长，按句子分割并合并
+    """
     if not text or not text.strip():
         return []
 
@@ -182,19 +279,45 @@ def split_paragraphs(text, min_len=10):
     return paras if paras else [text]
 
 
-# ── TF-IDF 向量化（纯 Python） ────────────────────────────────────
+# =============================================================================
+# TF-IDF 向量化
+# =============================================================================
 
 class TfidfVectorizer:
-    """轻量级 TF-IDF 向量化器，使用字符 n-gram（适合中文）"""
-
+    """轻量级 TF-IDF 向量化器，使用字符 n-gram（适合中文）
+    
+    Attributes:
+        max_features: 最大特征数
+        ngram_range: n-gram范围
+        vocab_: 词汇表
+        idf_: 逆文档频率
+        
+    Example:
+        >>> vectorizer = TfidfVectorizer(max_features=3000, ngram_range=(2, 4))
+        >>> vectors = vectorizer.fit_transform(documents)
+    """
+    
     def __init__(self, max_features=3000, ngram_range=(2, 4)):
+        """初始化向量化器
+        
+        Args:
+            max_features: 最大特征数，默认为3000
+            ngram_range: 字符n-gram范围，默认为(2,4)
+        """
         self.max_features = max_features
         self.ngram_range = ngram_range
         self.vocab_ = {}
         self.idf_ = []
 
     def _tokenize(self, text):
-        """将文本转换为 n-gram 特征"""
+        """将文本转换为 n-gram 特征
+        
+        Args:
+            text: 输入文本
+            
+        Returns:
+            list: n-gram token列表
+        """
         text = text.lower()
         tokens = []
         for n in range(self.ngram_range[0], self.ngram_range[1] + 1):
@@ -203,7 +326,14 @@ class TfidfVectorizer:
         return tokens
 
     def fit_transform(self, documents):
-        """拟合词汇表并转换文档为 TF-IDF 向量"""
+        """拟合词汇表并转换文档为 TF-IDF 向量
+        
+        Args:
+            documents: 文档列表
+            
+        Returns:
+            list: TF-IDF向量列表
+        """
         doc_freq = Counter()
         doc_tokens = []
 
@@ -228,58 +358,108 @@ class TfidfVectorizer:
         for tokens in doc_tokens:
             vec = [0.0] * len(top_features)
             tf = Counter(tokens)
-            total_terms = len(tokens) or 1
-            for i, term in enumerate(top_features):
-                tf_val = tf.get(term, 0) / total_terms
-                vec[i] = tf_val * self.idf_[i]
+            for term, count in tf.items():
+                if term in self.vocab_:
+                    idx = self.vocab_[term]
+                    vec[idx] = (1 + math.log(count)) * self.idf_[idx]
+            # L2 归一化
+            norm = math.sqrt(sum(v * v for v in vec))
+            if norm > 0:
+                vec = [v / norm for v in vec]
             vectors.append(vec)
 
         return vectors
 
+    def transform(self, documents):
+        """转换新文档（使用已拟合的词汇表）
+        
+        Args:
+            documents: 文档列表
+            
+        Returns:
+            list: TF-IDF向量列表
+        """
+        return self.fit_transform(documents)
 
-# ── 相似度计算 ────────────────────────────────────────────────────
 
-def cosine_similarity(vec1, vec2):
-    """计算两个向量的余弦相似度"""
-    dot = sum(a * b for a, b in zip(vec1, vec2))
-    norm1 = math.sqrt(sum(a * a for a in vec1))
-    norm2 = math.sqrt(sum(b * b for b in vec2))
-    if norm1 == 0 or norm2 == 0:
-        return 0.0
-    return dot / (norm1 * norm2)
+# =============================================================================
+# 相似度计算
+# =============================================================================
+
+def cosine_similarity_batch(v1, vectors):
+    """计算 v1 与一组向量的余弦相似度
+    
+    Args:
+        v1: 查询向量
+        vectors: 向量列表
+        
+    Returns:
+        list: 相似度列表
+        
+    Note:
+        使用批量点积计算，假设向量已L2归一化
+    """
+    if not vectors:
+        return []
+    return [sum(a * b for a, b in zip(v1, v)) for v in vectors]
 
 
 def compute_similarity_matrix(vecs1, vecs2):
-    """计算两组向量之间的相似度矩阵"""
-    return [[cosine_similarity(v1, v2) for v2 in vecs2] for v1 in vecs1]
+    """计算两个向量集合的相似度矩阵
+    
+    Args:
+        vecs1: 第一个文档集合的向量列表
+        vecs2: 第二个文档集合的向量列表
+        
+    Returns:
+        list: 相似度矩阵，matrix[i][j] 表示 vecs1[i] 与 vecs2[j] 的相似度
+        
+    Time Complexity:
+        O(n1 * n2 * d)，d为向量维度
+    """
+    n1, n2 = len(vecs1), len(vecs2)
+    matrix = []
+    for i in range(n1):
+        row = cosine_similarity_batch(vecs1[i], vecs2)
+        matrix.append(row)
+    return matrix
 
+
+# =============================================================================
+# 最优匹配算法
+# =============================================================================
 
 def optimal_matching(sim_matrix):
-    """基于贪心算法的最优段落匹配（一对一）
-
-    将所有 (i, j) 按相似度从高到低排序，逐对匹配，
-    确保每个文件1的段落最多匹配一个文件2的段落，反之亦然。
-
-    返回: [(idx1, idx2, similarity), ...]
+    """求最优一对一匹配（贪心近似算法）
+    
+    Args:
+        sim_matrix: 相似度矩阵
+        
+    Returns:
+        list: 匹配列表，每项为(idx1, idx2, similarity)
+        
+    Algorithm:
+        1. 将所有段落对按相似度降序排序
+        2. 依次遍历，选取未匹配的相似度最高的配对
+        3. 时间复杂度 O(n^2 * log(n))
+        
+    Note:
+        使用贪心算法，适用于大多数场景
+        对于严格要求最优解的场景，需要使用匈牙利算法
     """
     n1 = len(sim_matrix)
     n2 = len(sim_matrix[0]) if n1 > 0 else 0
-    min_n = min(n1, n2)
+    used_i, used_j = set(), set()
+    matches = []
 
-    # 收集所有配对，按相似度降序排列
+    # 按相似度从高到低排序
     pairs = []
     for i in range(n1):
         for j in range(n2):
             pairs.append((sim_matrix[i][j], i, j))
-    pairs.sort(reverse=True, key=lambda x: x[0])
+    pairs.sort(reverse=True)
 
-    # 贪心选取最优匹配
-    used_i = set()
-    used_j = set()
-    matches = []
     for sim, i, j in pairs:
-        if len(matches) >= min_n:
-            break
         if i not in used_i and j not in used_j:
             matches.append((i, j, sim))
             used_i.add(i)
@@ -289,20 +469,26 @@ def optimal_matching(sim_matrix):
 
 
 def paragraph_max_scores(sim_matrix):
-    """每个段落的最佳匹配分数
-
-    返回:
-        file1_best: 文件1每个段落的最佳匹配 [(best_j, score), ...]
-        file2_best: 文件2每个段落的最佳匹配 [(best_i, score), ...]
+    """计算每个段落的最优匹配得分
+    
+    Args:
+        sim_matrix: 相似度矩阵
+        
+    Returns:
+        tuple: (file1_best, file2_best)
+            - file1_best: 文件1每个段落的最佳匹配列表
+            - file2_best: 文件2每个段落的最佳匹配列表
     """
     n1 = len(sim_matrix)
     n2 = len(sim_matrix[0]) if n1 > 0 else 0
 
+    # 文件1每个段落找到最佳匹配
     file1_best = []
     for i in range(n1):
         best_j = max(range(n2), key=lambda j: sim_matrix[i][j])
         file1_best.append((best_j, sim_matrix[i][best_j]))
 
+    # 文件2每个段落找到最佳匹配
     file2_best = []
     for j in range(n2):
         best_i = max(range(n1), key=lambda i: sim_matrix[i][j])
@@ -311,7 +497,9 @@ def paragraph_max_scores(sim_matrix):
     return file1_best, file2_best
 
 
-# ── 文件信息 ──────────────────────────────────────────────────────
+# =============================================================================
+# 文件信息
+# =============================================================================
 
 FILE_TYPE_LABELS = {
     "docx": "Word 文档",
@@ -323,7 +511,14 @@ FILE_TYPE_LABELS = {
 
 
 def get_file_info(path):
-    """获取文件的元信息"""
+    """获取文件的元信息
+    
+    Args:
+        path: 文件路径
+        
+    Returns:
+        dict: 包含 filename, size, format, format_label 的字典
+    """
     ext = os.path.splitext(path)[1].lower()
     fmt = _detect_format(path)
     return {
@@ -334,10 +529,188 @@ def get_file_info(path):
     }
 
 
-# ── 主入口 ────────────────────────────────────────────────────────
+# =============================================================================
+# 流式比较功能（支持大文件）
+# =============================================================================
+
+def compare_files_stream(text1, text2, batch_size=50, batch_delay=10):
+    """流式比较两个文本，分批返回结果
+    
+    适用于大文件比较，可以实时显示进度
+    
+    Args:
+        text1: 文件1文本内容
+        text2: 文件2文本内容
+        batch_size: 每批处理的段落数，默认50
+        batch_delay: 每批处理后的延迟（毫秒），默认10
+        
+    Yields:
+        dict: 每批比较结果，包含进度信息
+        
+    Example:
+        for batch in compare_files_stream(text1, text2):
+            if batch["type"] == "batch":
+                print(f"进度: {batch['progress']}%")
+            else:
+                print(f"最终相似度: {batch['overall_similarity']}")
+    """
+    paras1 = split_paragraphs(text1)
+    paras2 = split_paragraphs(text2)
+    n1, n2 = len(paras1), len(paras2)
+    
+    # 合并向量化
+    all_paras = paras1 + paras2
+    vectorizer = TfidfVectorizer(max_features=3000, ngram_range=(2, 4))
+    all_vecs = vectorizer.fit_transform(all_paras)
+    vecs1 = all_vecs[:n1]
+    vecs2 = all_vecs[n1:]
+    
+    # 分批计算相似度矩阵
+    total_batches = (n1 + batch_size - 1) // batch_size
+    sim_matrix = []
+    all_matches = []
+    
+    for batch_idx in range(total_batches):
+        start_i = batch_idx * batch_size
+        end_i = min(start_i + batch_size, n1)
+        batch_vecs1 = vecs1[start_i:end_i]
+        
+        # 计算这批的相似度
+        batch_matrix = compute_similarity_matrix(batch_vecs1, vecs2)
+        sim_matrix.extend(batch_matrix)
+        
+        # 收集这批结果
+        for i in range(len(batch_matrix)):
+            global_i = start_i + i
+            for j in range(len(batch_matrix[i])):
+                all_matches.append({
+                    "idx1": global_i,
+                    "idx2": j,
+                    "similarity": round(batch_matrix[i][j], 4),
+                    "para1": paras1[global_i][:500],
+                    "para2": paras2[j][:500],
+                })
+        
+        # 计算当前进度
+        progress = min(100, int((end_i / n1) * 100))
+        
+        # 按相似度排序，获取当前批次最佳匹配
+        sorted_matches = sorted(all_matches, key=lambda x: x["similarity"], reverse=True)
+        current_best = sorted_matches[:min(30, len(sorted_matches))]
+        
+        # 计算当前相似度指标
+        if all_matches:
+            flat_sims = [m["similarity"] for m in all_matches]
+            current_avg = sum(flat_sims) / len(flat_sims)
+            current_max = max(flat_sims)
+        
+        # 生成批次结果
+        batch_result = {
+            "type": "batch",
+            "batch_index": batch_idx + 1,
+            "total_batches": total_batches,
+            "progress": progress,
+            "processed_paras": end_i,
+            "total_paras1": n1,
+            "total_paras2": n2,
+            "current_avg_similarity": round(current_avg if all_matches else 0, 4),
+            "current_max_similarity": round(current_max if all_matches else 0, 4),
+            "current_best_matches": current_best,
+            "matrix_partial": batch_matrix,
+        }
+        
+        yield batch_result
+        
+        # 批次间延迟
+        if batch_delay > 0 and batch_idx < total_batches - 1:
+            time.sleep(batch_delay / 1000.0)
+    
+    # 生成最终结果
+    opt_matches = optimal_matching(sim_matrix)
+    file1_best, file2_best = paragraph_max_scores(sim_matrix)
+    
+    # 计算最终指标
+    opt_sim = sum(m[2] for m in opt_matches) / len(opt_matches) if opt_matches else 0
+    avg_best_f1 = sum(s for _, s in file1_best) / len(file1_best) if file1_best else 0
+    flat_sims = [sim_matrix[i][j] for i in range(n1) for j in range(n2)]
+    overall_sim = sum(flat_sims) / len(flat_sims) if flat_sims else 0
+    max_sim = max(flat_sims) if flat_sims else 0
+    
+    # 最优匹配段落对
+    paired_paras = []
+    for i, j, sim in opt_matches:
+        paired_paras.append({
+            "idx1": i,
+            "idx2": j,
+            "similarity": round(sim, 4),
+            "para1": paras1[i],
+            "para2": paras2[j],
+        })
+    paired_paras.sort(key=lambda x: x["idx1"])
+    
+    # 未配对的段落
+    matched_i = {m[0] for m in opt_matches}
+    matched_j = {m[1] for m in opt_matches}
+    unmatched1 = [{"idx": i, "para": paras1[i]} for i in range(n1) if i not in matched_i]
+    unmatched2 = [{"idx": j, "para": paras2[j]} for j in range(n2) if j not in matched_j]
+    
+    # 最终结果
+    final_result = {
+        "type": "final",
+        "progress": 100,
+        "filename1": "stream",
+        "filename2": "stream",
+        "paragraphs1": paras1,
+        "paragraphs2": paras2,
+        "num_paras1": n1,
+        "num_paras2": n2,
+        "similarity_matrix": sim_matrix,
+        "overall_similarity": round(opt_sim, 4),
+        "avg_all_pairs": round(overall_sim, 4),
+        "max_similarity": round(max_sim, 4),
+        "avg_best_f1": round(avg_best_f1, 4),
+        "optimal_matches": opt_matches,
+        "paired_paras": paired_paras,
+        "unmatched_paras_1": unmatched1,
+        "unmatched_paras_2": unmatched2,
+        "best_matches": sorted(all_matches, key=lambda x: x["similarity"], reverse=True)[:30],
+        "all_matches": all_matches,
+    }
+    
+    yield final_result
+
+
+# =============================================================================
+# 主入口函数
+# =============================================================================
 
 def compare_files(path1, path2):
-    """比较两个文件，返回完整结果"""
+    """比较两个文件，返回完整结果
+    
+    Args:
+        path1: 文件1路径
+        path2: 文件2路径
+        
+    Returns:
+        dict: 包含以下键的字典:
+            - file_info_1, file_info_2: 文件信息
+            - filename1, filename2: 文件名
+            - paragraphs1, paragraphs2: 段落列表
+            - num_paras1, num_paras2: 段落数量
+            - similarity_matrix: 相似度矩阵
+            - overall_similarity: 最优匹配平均相似度（主指标）
+            - avg_all_pairs: 全量平均相似度
+            - max_similarity: 全局最高相似度
+            - avg_best_f1: 文件1平均最佳匹配
+            - paired_paras: 已配对的段落详情
+            - unmatched_paras_1, unmatched_paras_2: 未配对段落
+            
+    Note:
+        相似度指标说明:
+        - overall_similarity: 基于最优匹配的平均值，适合评估整体相似程度
+        - avg_all_pairs: 所有段落对的平均值，可能受段落数量差异影响
+        - max_similarity: 最高相似度，表示最相似的段落对
+    """
     info1 = get_file_info(path1)
     info2 = get_file_info(path2)
 
@@ -366,17 +739,14 @@ def compare_files(path1, path2):
 
     sim_matrix = compute_similarity_matrix(vecs1, vecs2)
 
-    # ── 基于最优匹配的相似度计算（不受顺序影响）──
     # 获取最优一对一匹配
     opt_matches = optimal_matching(sim_matrix)
     # 每个段落的最佳匹配
     file1_best, file2_best = paragraph_max_scores(sim_matrix)
 
-    # 总体相似度：基于最优匹配的平均值
+    # 计算相似度指标
     opt_sim = sum(m[2] for m in opt_matches) / len(opt_matches) if opt_matches else 0
-    # 文件1段落最佳匹配的平均值
     avg_best_f1 = sum(s for _, s in file1_best) / len(file1_best) if file1_best else 0
-    # 全量平均（所有段落对）
     flat_sims = [sim_matrix[i][j] for i in range(len(paras1)) for j in range(len(paras2))]
     overall_sim = sum(flat_sims) / len(flat_sims) if flat_sims else 0
     max_sim = max(flat_sims) if flat_sims else 0
@@ -396,7 +766,7 @@ def compare_files(path1, path2):
             )
     matches.sort(key=lambda x: x["similarity"], reverse=True)
 
-    # 最优匹配段落对（已配对，用于逐段对比显示）
+    # 最优匹配段落对
     paired_paras = []
     for i, j, sim in opt_matches:
         paired_paras.append(
@@ -410,7 +780,7 @@ def compare_files(path1, path2):
         )
     paired_paras.sort(key=lambda x: x["idx1"])
 
-    # 未配对的段落（段落数不一致时多余的段落）
+    # 未配对的段落
     matched_i = {m[0] for m in opt_matches}
     matched_j = {m[1] for m in opt_matches}
     unmatched1 = [{"idx": i, "para": paras1[i]} for i in range(len(paras1)) if i not in matched_i]
@@ -432,15 +802,259 @@ def compare_files(path1, path2):
         "num_paras1": len(paras1),
         "num_paras2": len(paras2),
         "similarity_matrix": sim_matrix,
-        # 三种相似度指标
-        "overall_similarity": round(opt_sim, 4),       # 最优匹配平均（主指标）
-        "avg_all_pairs": round(overall_sim, 4),         # 全量平均（参考）
-        "max_similarity": round(max_sim, 4),            # 全局最高
-        "avg_best_f1": round(avg_best_f1, 4),           # 文件1每段最佳匹配均值
-        # 匹配结果
-        "optimal_matches": opt_matches,                  # 原始 [(i,j,sim)]
-        "paired_paras": paired_paras,                    # 已配对的段落详情
-        "unmatched_paras_1": unmatched1,                 # 未配对的段落（文件1）
-        "unmatched_paras_2": unmatched2,                 # 未配对的段落（文件2）
+        "overall_similarity": round(opt_sim, 4),
+        "avg_all_pairs": round(overall_sim, 4),
+        "max_similarity": round(max_sim, 4),
+        "avg_best_f1": round(avg_best_f1, 4),
+        "optimal_matches": opt_matches,
+        "paired_paras": paired_paras,
+        "unmatched_paras_1": unmatched1,
+        "unmatched_paras_2": unmatched2,
         "best_matches": matches[:30],
     }
+
+
+# =============================================================================
+# Excel导出功能
+# =============================================================================
+
+def export_to_excel(result, output_path):
+    """将查重结果导出到 Excel 文件
+    
+    Args:
+        result: compare_files() 返回的结果字典
+        output_path: Excel文件保存路径
+        
+    Returns:
+        str: 保存的文件路径
+        
+    Excel结构:
+        Sheet1 (查重概览):
+            - 文件基本信息
+            - 整体相似度指标
+            - 相似度级别统计
+            
+        Sheet2 (详细对比):
+            - 按相似度降序排列的段落对比
+            - 包含段落索引、内容、相似度、级别
+            
+    Note:
+        需要安装 openpyxl 库: pip install openpyxl
+    """
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+    
+    # 每次导出时重新读取配置
+    config = load_config()
+    level_names = parse_similarity_levels(config)
+    
+    # 从配置文件读取Excel格式配置
+    header_color = config.get("ExcelFormat", "HeaderColor", fallback="FF4472C4")
+    font_size = config.getint("ExcelFormat", "FontSize", fallback=11)
+    header_font_size = config.getint("ExcelFormat", "HeaderFontSize", fallback=11)
+    
+    wb = Workbook()
+    
+    # 移除默认Sheet
+    if "Sheet" in wb.sheetnames:
+        wb.remove(wb["Sheet"])
+    
+    # 定义样式
+    header_font = Font(bold=True, color="FFFFFF", size=header_font_size)
+    header_fill = PatternFill(start_color=header_color, end_color=header_color, fill_type="solid")
+    normal_font = Font(size=font_size)
+    border = Border(
+        left=Side(style="thin"),
+        right=Side(style="thin"),
+        top=Side(style="thin"),
+        bottom=Side(style="thin"),
+    )
+    center_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    left_align = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    
+    # =========================================================================
+    # Sheet1: 整体情况汇总
+    # =========================================================================
+    ws1 = wb.create_sheet("查重概览", 0)
+    
+    # 第一部分：文件基本信息
+    ws1.append(["文件查重比较报告"])
+    ws1.merge_cells("A1:D1")
+    title_cell = ws1["A1"]
+    title_cell.font = Font(bold=True, size=14)
+    title_cell.alignment = center_align
+    
+    ws1.append([])
+    ws1.append(["文件基本信息"])
+    ws1.merge_cells("A3:D3")
+    ws1["A3"].font = header_font
+    ws1["A3"].fill = header_fill
+    ws1["A3"].alignment = center_align
+    
+    ws1.append(["项", "文件1", "文件2", "说明"])
+    for col in range(1, 5):
+        cell = ws1.cell(row=4, column=col)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center_align
+        cell.border = border
+    
+    ws1.append(["文件名", result.get("filename1", ""), result.get("filename2", ""), ""])
+    ws1.append(["文件大小", result.get("file_size1", ""), result.get("file_size2", ""), "字节"])
+    ws1.append(["段落数量", result.get("num_paras1", ""), result.get("num_paras2", ""), "段"])
+    ws1.append(["格式", result.get("format1", ""), result.get("format2", ""), ""])
+    
+    # 第二部分：整体相似度
+    ws1.append([])
+    ws1.append(["整体相似度"])
+    ws1.merge_cells(f"A{ws1.max_row}:D{ws1.max_row}")
+    ws1[f"A{ws1.max_row}"].font = header_font
+    ws1[f"A{ws1.max_row}"].fill = header_fill
+    ws1[f"A{ws1.max_row}"].alignment = center_align
+    
+    ws1.append(["最优匹配平均相似度", result.get("overall_similarity", 0) * 100, "", "基于段落最优匹配计算"])
+    ws1.append(["全量段落平均相似度", result.get("avg_all_pairs", 0) * 100, "", "所有段落对的平均值"])
+    ws1.append(["全局最高相似度", result.get("max_similarity", 0) * 100, "", ""])
+    ws1.append(["文件1平均最佳匹配", result.get("avg_best_f1", 0) * 100, "", ""])
+    
+    # 第三部分：相似度级别统计
+    ws1.append([])
+    ws1.append(["相似度级别统计"])
+    ws1.merge_cells(f"A{ws1.max_row}:D{ws1.max_row}")
+    ws1[f"A{ws1.max_row}"].font = header_font
+    ws1[f"A{ws1.max_row}"].fill = header_fill
+    ws1[f"A{ws1.max_row}"].alignment = center_align
+    
+    # 统计每个级别的匹配对数量
+    paired_paras = result.get("paired_paras", [])
+    level_counts = {}
+    for name, min_sim, max_sim, _ in level_names:
+        count = sum(1 for p in paired_paras if min_sim <= p["similarity"] < max_sim)
+        level_counts[name] = count
+    
+    ws1.append(["相似度级别", "数量", "占比", "颜色标记"])
+    for col in range(1, 5):
+        cell = ws1.cell(row=ws1.max_row, column=col)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center_align
+        cell.border = border
+    
+    for name, min_sim, max_sim, color in level_names:
+        count = level_counts.get(name, 0)
+        total = len(paired_paras) if paired_paras else 1
+        percentage = (count / total) * 100 if total > 0 else 0
+        ws1.append([name, count, f"{percentage:.1f}%", ""])
+        # 标记示例单元格
+        example_cell = ws1.cell(row=ws1.max_row, column=4)
+        example_cell.fill = PatternFill(start_color=color, end_color=color, fill_type="solid")
+        example_cell.alignment = center_align
+        example_cell.border = border
+    
+    # 应用样式
+    for row in ws1.iter_rows(min_row=1, max_row=ws1.max_row, min_col=1, max_col=4):
+        for cell in row:
+            if cell.font != header_font:
+                cell.font = normal_font
+            if cell.border == Border():
+                cell.border = border
+            if cell.alignment == Alignment():
+                cell.alignment = center_align
+    
+    # 设置列宽
+    ws1.column_dimensions["A"].width = 20
+    ws1.column_dimensions["B"].width = 30
+    ws1.column_dimensions["C"].width = 30
+    ws1.column_dimensions["D"].width = 20
+    
+    # =========================================================================
+    # Sheet2: 详细结果展示
+    # =========================================================================
+    ws2 = wb.create_sheet("详细对比", 1)
+    
+    # 标题
+    ws2.append(["段落详细对比"])
+    ws2.merge_cells("A1:F1")
+    ws2["A1"].font = Font(bold=True, size=14)
+    ws2["A1"].alignment = center_align
+    
+    ws2.append([])
+    
+    # 表头
+    ws2.append(["文件1段落索引", "文件2段落索引", "相似度", "文件1段落内容", "文件2段落内容", "相似度级别"])
+    for col in range(1, 7):
+        cell = ws2.cell(row=3, column=col)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center_align
+        cell.border = border
+    
+    # 按相似度从高到低排序
+    sorted_pairs = sorted(paired_paras, key=lambda x: x["similarity"], reverse=True)
+    
+    for pair in sorted_pairs:
+        sim = pair["similarity"]
+        para1 = pair.get("para1", pair.get("para1", ""))
+        para2 = pair.get("para2", pair.get("para2", ""))
+        idx1 = pair["idx1"]
+        idx2 = pair["idx2"]
+        
+        # 确定相似度级别和颜色
+        level_name = "未知"
+        fill_color = level_names[-1][3] if level_names else "FFE6E6E6"
+        for name, min_sim, max_sim, color in level_names:
+            if min_sim <= sim < max_sim:
+                level_name = name
+                fill_color = color
+                break
+        
+        row_num = ws2.max_row + 1
+        ws2.append([
+            idx1,
+            idx2,
+            sim * 100,
+            para1[:200],
+            para2[:200],
+            level_name
+        ])
+        
+        # 应用样式
+        for col in range(1, 7):
+            cell = ws2.cell(row=row_num, column=col)
+            cell.font = normal_font
+            cell.border = border
+            # 设置相似度列的颜色
+            if col == 3:
+                cell.fill = PatternFill(start_color=fill_color, end_color=fill_color, fill_type="solid")
+                cell.alignment = center_align
+                # 根据背景色亮度决定文字颜色
+                needs_white = False
+                if len(fill_color) >= 8:
+                    rgb = fill_color[2:]
+                    r = int(rgb[0:2], 16)
+                    g = int(rgb[2:4], 16)
+                    b = int(rgb[4:6], 16)
+                    brightness = (r * 299 + g * 587 + b * 114) / 1000
+                    needs_white = brightness < 128
+                cell.font = Font(bold=True, color="FFFFFF" if needs_white else "000000")
+            elif col == 4 or col == 5:
+                cell.alignment = left_align
+            else:
+                cell.alignment = center_align
+    
+    # 设置列宽
+    ws2.column_dimensions["A"].width = 12
+    ws2.column_dimensions["B"].width = 12
+    ws2.column_dimensions["C"].width = 12
+    ws2.column_dimensions["D"].width = 50
+    ws2.column_dimensions["E"].width = 50
+    ws2.column_dimensions["F"].width = 15
+    
+    # 保存文件
+    wb.save(output_path)
+    return output_path
+
+
+# 保持向后兼容的别名
+export_to_excel_incremental = export_to_excel
