@@ -47,6 +47,14 @@ def load_config():
             "BatchDelay": "10",
             "StreamingMode": "true",
             "LargeFileThreshold": "1048576"
+        },
+        "Application": {
+            "Name": "文件查重工具",
+            "Version": "1.0.0",
+            "Port": "5000",
+            "Host": "127.0.0.1",
+            "AutoOpenBrowser": "true",
+            "MaxUploadSize": "52428800"
         }
     }
     
@@ -56,6 +64,101 @@ def load_config():
         config.read_dict(default_config)
     
     return config
+
+
+def get_version():
+    """获取当前版本号，只有修改代码时才递增修订号(C)
+    
+    Returns:
+        str: 版本号字符串，格式为 A.B.C
+        
+    Note:
+        版本号格式: 主版本号(A).次版本号(B).修订号(C)
+        - A: 重大功能变更
+        - B: 新增功能或改进
+        - C: 修复bug或小修改（自动递增）
+        
+        版本号递增规则：
+        - 检查关键代码文件的修改时间
+        - 如果代码文件比版本记录文件新，则递增修订号
+        - 多次启动或调用不修改版本号
+    """
+    config = load_config()
+    config_path = Path(__file__).parent / "toolConfig.ini"
+    version_file = Path(__file__).parent / ".version"
+    
+    # 获取当前版本号（从配置文件）
+    current_version = config.get("Application", "Version", fallback="1.0.0")
+    
+    # 解析版本号
+    parts = current_version.split('.')
+    if len(parts) == 3:
+        major = int(parts[0])
+        minor = int(parts[1])
+        patch = int(parts[2])
+    else:
+        major, minor, patch = 1, 0, 0
+    
+    # 检查是否需要递增版本号
+    need_increment = False
+    
+    if version_file.exists():
+        # 获取版本文件的修改时间
+        version_mtime = version_file.stat().st_mtime
+        
+        # 检查关键代码文件的修改时间
+        code_files = [
+            Path(__file__),  # comparator.py
+            Path(__file__).parent / "app.py",
+            Path(__file__).parent / "templates" / "index.html"
+        ]
+        
+        for code_file in code_files:
+            if code_file.exists():
+                code_mtime = code_file.stat().st_mtime
+                if code_mtime > version_mtime:
+                    need_increment = True
+                    break
+    else:
+        # 如果版本文件不存在，认为需要初始化
+        need_increment = True
+    
+    # 只有需要时才递增版本号
+    if need_increment:
+        patch += 1
+        new_version = f"{major}.{minor}.{patch}"
+        
+        # 更新配置文件中的版本号
+        if config_path.exists():
+            with open(config_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            # 使用正则表达式替换版本号
+            import re
+            content = re.sub(
+                r'(version\s*=\s*)\d+\.\d+\.\d+',
+                r'\g<1>' + new_version,
+                content,
+                flags=re.IGNORECASE
+            )
+            
+            with open(config_path, 'w', encoding='utf-8') as f:
+                f.write(content)
+        else:
+            if not config.has_section("Application"):
+                config.add_section("Application")
+            config.set("Application", "Version", new_version)
+            
+            with open(config_path, 'w', encoding='utf-8') as f:
+                config.write(f)
+        
+        # 更新版本记录文件（使用当前时间戳）
+        version_file.touch()
+        
+        return new_version
+    else:
+        # 返回当前版本号，不修改
+        return current_version
 
 
 def parse_similarity_levels(config):
@@ -104,12 +207,12 @@ def _detect_format(path):
         path: 文件路径
         
     Returns:
-        str: 文件格式标识符 (docx/pdf/xlsx/pptx/text)
+        str: 文件格式标识符 (docx/doc/pdf/xlsx/pptx/text)
     """
     ext = os.path.splitext(path)[1].lower()
     mapping = {
         ".docx":  "docx",
-        ".doc":   "docx",
+        ".doc":   "doc",
         ".pdf":   "pdf",
         ".xlsx":  "xlsx",
         ".pptx":  "pptx",
@@ -133,10 +236,104 @@ def read_file_text(path):
 
     if fmt == "docx":
         return _read_docx(path)
+    elif fmt == "doc":
+        raise ValueError("暂不支持 .doc 格式（旧版 Word 二进制格式）。请使用 Microsoft Word 或其他工具将其转换为 .docx 格式后再进行比较。")
     elif fmt == "pdf":
         return _read_pdf(path)
     else:
         return _read_text(path)
+
+
+def read_file_with_progress(file_path, progress_callback):
+    """支持进度回调的文件读取（适用于大文件）
+    
+    Args:
+        file_path: 文件路径
+        progress_callback: 进度回调函数，签名：callback(filename, bytes_read, file_size, progress)
+            - filename: 文件名
+            - bytes_read: 已读取字节数
+            - file_size: 文件总字节数
+            - progress: 进度百分比 (0-100)
+        
+    Returns:
+        str: 文件的纯文本内容
+        
+    Note:
+        每次读取1MB后调用进度回调
+        回调频率限制：每秒最多2次（约500KB间隔）
+        适用于 .txt/.md/.py/.json/.csv/.html 等纯文本格式
+        对于 .docx/.pdf 等特殊格式，使用普通读取方式
+    """
+    import time
+    
+    fmt = _detect_format(file_path)
+    
+    # 特殊格式不支持流式读取，直接返回
+    if fmt in ("docx", "doc", "pdf", "xlsx", "pptx"):
+        text = read_file_text(file_path)
+        # 为特殊格式调用一次回调表示完成
+        filename = os.path.basename(file_path)
+        file_size = os.path.getsize(file_path)
+        progress_callback(filename, file_size, file_size, 100)
+        return text
+    
+    # 获取文件大小
+    file_size = os.path.getsize(file_path)
+    filename = os.path.basename(file_path)
+    
+    # 流式读取纯文本文件
+    encodings = ["utf-8", "gbk", "gb2312", "gb18030", "latin-1"]
+    last_callback_time = 0
+    callback_interval = 0.5  # 回调间隔（秒），每秒最多2次
+    
+    for enc in encodings:
+        try:
+            # 首先尝试确定编码
+            with open(file_path, "r", encoding=enc) as f:
+                # 检查是否能正常读取
+                f.read(1)
+            
+            # 使用该编码流式读取
+            bytes_read = 0
+            chunks = []
+            chunk_size = 1024 * 1024  # 每次读取1MB
+            
+            with open(file_path, "rb") as f:
+                while True:
+                    chunk = f.read(chunk_size)
+                    if not chunk:
+                        break
+                    
+                    # 尝试解码
+                    try:
+                        chunks.append(chunk.decode(enc))
+                    except UnicodeDecodeError:
+                        # 解码失败，使用errors='ignore'
+                        chunks.append(chunk.decode(enc, errors='ignore'))
+                    
+                    bytes_read += len(chunk)
+                    
+                    # 限制回调频率
+                    current_time = time.time()
+                    if current_time - last_callback_time >= callback_interval:
+                        progress = min(100, int(bytes_read / file_size * 100))
+                        progress_callback(filename, bytes_read, file_size, progress)
+                        last_callback_time = current_time
+            
+            # 确保最后一次回调
+            if bytes_read < file_size or last_callback_time == 0:
+                progress_callback(filename, file_size, file_size, 100)
+            
+            return "".join(chunks)
+            
+        except UnicodeDecodeError:
+            continue
+    
+    # 所有编码都失败，使用errors='ignore'
+    with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+        text = f.read()
+        progress_callback(filename, file_size, file_size, 100)
+        return text
 
 
 def _read_docx(path):
@@ -503,6 +700,7 @@ def paragraph_max_scores(sim_matrix):
 
 FILE_TYPE_LABELS = {
     "docx": "Word 文档",
+    "doc":  "Word 旧版",
     "pdf":  "PDF 文档",
     "xlsx": "Excel 表格",
     "pptx": "PPT 演示",
@@ -517,15 +715,20 @@ def get_file_info(path):
         path: 文件路径
         
     Returns:
-        dict: 包含 filename, size, format, format_label 的字典
+        dict: 包含 filename, size, format, format_label, char_count, para_count 的字典
     """
     ext = os.path.splitext(path)[1].lower()
     fmt = _detect_format(path)
+    text = read_file_text(path)
+    paras = split_paragraphs(text)
     return {
         "filename": os.path.basename(path),
         "size": os.path.getsize(path),
         "format": fmt,
         "format_label": FILE_TYPE_LABELS.get(fmt, ext.upper()),
+        "char_count": len(text),
+        "word_count": len(text.replace(" ", "")),
+        "para_count": len(paras),
     }
 
 
@@ -704,6 +907,7 @@ def compare_files(path1, path2):
             - avg_best_f1: 文件1平均最佳匹配
             - paired_paras: 已配对的段落详情
             - unmatched_paras_1, unmatched_paras_2: 未配对段落
+            - compare_time: 比较耗时（秒）
             
     Note:
         相似度指标说明:
@@ -711,6 +915,9 @@ def compare_files(path1, path2):
         - avg_all_pairs: 所有段落对的平均值，可能受段落数量差异影响
         - max_similarity: 最高相似度，表示最相似的段落对
     """
+    import time
+    start_time = time.time()
+    
     info1 = get_file_info(path1)
     info2 = get_file_info(path2)
 
@@ -786,6 +993,13 @@ def compare_files(path1, path2):
     unmatched1 = [{"idx": i, "para": paras1[i]} for i in range(len(paras1)) if i not in matched_i]
     unmatched2 = [{"idx": j, "para": paras2[j]} for j in range(len(paras2)) if j not in matched_j]
 
+    compare_time = round(time.time() - start_time, 3)
+    
+    # 统计不同相似度级别的段落数
+    high_count = sum(1 for p in paired_paras if p["similarity"] >= 0.9)
+    medium_count = sum(1 for p in paired_paras if 0.5 <= p["similarity"] < 0.9)
+    low_count = sum(1 for p in paired_paras if p["similarity"] < 0.5)
+    
     return {
         "file_info_1": info1,
         "file_info_2": info2,
@@ -797,6 +1011,10 @@ def compare_files(path1, path2):
         "file_size2": info2["size"],
         "format1": info1["format_label"],
         "format2": info2["format_label"],
+        "char_count1": info1["char_count"],
+        "char_count2": info2["char_count"],
+        "word_count1": info1["word_count"],
+        "word_count2": info2["word_count"],
         "paragraphs1": paras1,
         "paragraphs2": paras2,
         "num_paras1": len(paras1),
@@ -811,6 +1029,10 @@ def compare_files(path1, path2):
         "unmatched_paras_1": unmatched1,
         "unmatched_paras_2": unmatched2,
         "best_matches": matches[:30],
+        "compare_time": compare_time,
+        "high_similar_count": high_count,
+        "medium_similar_count": medium_count,
+        "low_similar_count": low_count,
     }
 
 

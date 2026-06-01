@@ -25,9 +25,11 @@ from flask import (
     request,
     jsonify,
     send_from_directory,
+    Response,
+    stream_with_context,
 )
 
-from comparator import compare_files, export_to_excel
+from comparator import compare_files, export_to_excel, get_version, compare_files_stream, load_config
 
 
 # =============================================================================
@@ -97,7 +99,8 @@ def index():
     Returns:
         HTML: 渲染后的index.html模板
     """
-    return render_template("index.html")
+    version = get_version()
+    return render_template("index.html", version=version)
 
 
 # =============================================================================
@@ -182,6 +185,9 @@ def compare_text():
     Note:
         适用于用户直接粘贴文本进行比较的场景
     """
+    import time
+    start_time = time.time()
+    
     data = request.get_json()
     if not data:
         return jsonify({"error": "请提供 JSON 数据"}), 400
@@ -255,6 +261,8 @@ def compare_text():
         )
     paired_paras.sort(key=lambda x: x["idx1"])
 
+    compare_time = round(time.time() - start_time, 3)
+    
     # 构建结果
     result = {
         "filename1": "文本1",
@@ -263,6 +271,10 @@ def compare_text():
         "format2": "粘贴文本",
         "size1": len(text1),
         "size2": len(text2),
+        "char_count1": len(text1),
+        "char_count2": len(text2),
+        "word_count1": len(text1.replace(" ", "")),
+        "word_count2": len(text2.replace(" ", "")),
         "paragraphs1": paras1,
         "paragraphs2": paras2,
         "num_paras1": len(paras1),
@@ -271,6 +283,7 @@ def compare_text():
         "avg_best_f1": round(avg_best_f1, 4),
         "best_matches": matches[:30],
         "paired_paras": paired_paras,
+        "compare_time": compare_time,
     }
     
     # 缓存结果
@@ -300,9 +313,6 @@ def compare_stream():
         适用于大文件比较，可以实时显示处理进度
         每个批次处理完成后会推送当前进度
     """
-    from flask import Response, stream_with_context
-    from comparator import compare_files_stream, load_config
-    
     data = request.get_json()
     if not data:
         return jsonify({"error": "请提供 JSON 数据"}), 400
@@ -338,6 +348,241 @@ def compare_stream():
         except Exception as e:
             error_result = {"type": "error", "error": str(e)}
             yield f"data: {json.dumps(error_result, ensure_ascii=False)}\n\n"
+    
+    return Response(
+        stream_with_context(generate()),
+        mimetype='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache',
+            'Connection': 'keep-alive',
+            'X-Accel-Buffering': 'no'
+        }
+    )
+
+
+@app.route("/compare-stream-file", methods=["POST"])
+def compare_stream_file():
+    """流式比较两个上传文件，通过SSE实时推送进度
+    
+    Request:
+        POST表单 multipart/form-data:
+            - file1: 文件1（必需）
+            - file2: 文件2（必需）
+    
+    Returns:
+        text/event-stream: SSE事件流
+            - batch: 批次进度更新（包含热力图部分数据）
+            - final: 最终比较结果
+            - error: 错误信息
+            
+    Note:
+        适用于大文件比较，可以实时显示处理进度和热力图增量更新
+        每个批次处理完成后会推送当前进度和对应行的热力图数据
+    """
+    # 检查是否上传了文件
+    if "file1" not in request.files or "file2" not in request.files:
+        return jsonify({"error": "请上传两个文件"}), 400
+
+    f1 = request.files["file1"]
+    f2 = request.files["file2"]
+
+    if f1.filename == "" or f2.filename == "":
+        return jsonify({"error": "请选择两个文件"}), 400
+
+    # 保存上传文件（使用UUID重命名避免文件名冲突）
+    ext1 = os.path.splitext(f1.filename)[1]
+    ext2 = os.path.splitext(f2.filename)[1]
+    path1 = os.path.join(app.config["UPLOAD_FOLDER"], f"{uuid.uuid4()}{ext1}")
+    path2 = os.path.join(app.config["UPLOAD_FOLDER"], f"{uuid.uuid4()}{ext2}")
+    f1.save(path1)
+    f2.save(path2)
+
+    # 读取配置获取批处理参数
+    config = load_config()
+    batch_size = config.getint("Performance", "BatchSize", fallback=50)
+    batch_delay = config.getint("Performance", "BatchDelay", fallback=10)
+
+    def generate():
+        """生成SSE事件流"""
+        import sys
+        import threading
+        import queue
+        from comparator import read_file_with_progress
+        
+        try:
+            filename1 = f1.filename
+            filename2 = f2.filename
+            
+            # 获取文件大小信息（用于计算读取进度范围）
+            file_size1 = os.path.getsize(path1)
+            file_size2 = os.path.getsize(path2)
+            total_read_size = file_size1 + file_size2
+            
+            # 创建线程安全的队列用于传递进度事件
+            progress_queue = queue.Queue()
+            
+            # 创建停止事件，用于取消读取
+            cancel_event = threading.Event()
+            
+            # 读取结果存储
+            read_result = {'text1': None, 'text2': None, 'error': None}
+            read_complete = threading.Event()
+            
+            def reading_progress_callback(filename, bytes_read, file_size, progress):
+                """文件读取进度回调，实时发送SSE事件"""
+                # 确定是哪个文件
+                if filename == os.path.basename(path1) or filename == filename1:
+                    current_file = 1
+                    current_file_size = file_size1
+                    current_bytes_read = bytes_read
+                    current_read_bytes = bytes_read
+                else:
+                    current_file = 2
+                    current_file_size = file_size2
+                    current_bytes_read = bytes_read
+                    current_read_bytes = file_size1 + bytes_read
+                
+                # 计算总体读取进度（0-20%）
+                overall_progress = min(19, int(current_read_bytes / total_read_size * 20))
+                
+                # 立即发送读取进度事件到队列
+                progress_data = {
+                    "type": "reading_progress",
+                    "current_file": current_file,
+                    "filename": filename,
+                    "bytes_read": current_bytes_read,
+                    "file_size": current_file_size,
+                    "progress": progress,
+                    "overall_progress": overall_progress,
+                    "status_message": f"正在读取 {filename}... {progress}%"
+                }
+                event = f"event: reading_progress\ndata: {json.dumps(progress_data, ensure_ascii=False)}\n\n"
+                try:
+                    progress_queue.put_nowait(event)
+                except:
+                    pass
+            
+            def read_files_thread():
+                """后台线程读取文件"""
+                try:
+                    # 读取文件1
+                    text1 = read_file_with_progress(path1, reading_progress_callback)
+                    read_result['text1'] = text1
+                    
+                    # 检查是否取消
+                    if cancel_event.is_set():
+                        return
+                    
+                    # 读取文件2
+                    text2 = read_file_with_progress(path2, reading_progress_callback)
+                    read_result['text2'] = text2
+                    
+                except Exception as e:
+                    read_result['error'] = str(e)
+                finally:
+                    read_complete.set()
+            
+            # 启动后台线程读取文件
+            read_thread = threading.Thread(target=read_files_thread)
+            read_thread.start()
+            
+            # 主线程：实时发送进度事件
+            while not read_complete.is_set():
+                try:
+                    # 等待队列中的事件，最多等待0.1秒
+                    event = progress_queue.get(timeout=0.1)
+                    yield event
+                except queue.Empty:
+                    # 队列为空，继续等待
+                    continue
+            
+            # 检查是否有错误
+            if read_result['error']:
+                raise Exception(read_result['error'])
+            
+            text1 = read_result['text1']
+            text2 = read_result['text2']
+            
+            # 确保所有剩余的进度事件都已发送
+            while True:
+                try:
+                    event = progress_queue.get_nowait()
+                    yield event
+                except queue.Empty:
+                    break
+            
+            # 获取文件格式信息
+            from comparator import _detect_format, FILE_TYPE_LABELS
+            fmt1 = _detect_format(path1)
+            fmt2 = _detect_format(path2)
+            
+            # 发送开始比较事件（20%）
+            start_data = {
+                "type": "compare_start",
+                "overall_progress": 20,
+                "status_message": "开始分析文件内容..."
+            }
+            yield f"event: compare_start\ndata: {json.dumps(start_data, ensure_ascii=False)}\n\n"
+            
+            for batch_result in compare_files_stream(text1, text2, batch_size, batch_delay):
+                if batch_result["type"] == "batch":
+                    # 批次进度更新，映射到20-95%范围
+                    batch_progress = batch_result["progress"]
+                    overall_progress = 20 + int(batch_progress * 0.75)  # 20-95%
+                    batch_result["overall_progress"] = overall_progress
+                    batch_result["filename1"] = filename1
+                    batch_result["filename2"] = filename2
+                    batch_result["format1"] = FILE_TYPE_LABELS.get(fmt1, fmt1.upper())
+                    batch_result["format2"] = FILE_TYPE_LABELS.get(fmt2, fmt2.upper())
+                    batch_result["size1"] = len(text1)
+                    batch_result["size2"] = len(text2)
+                    # 立即发送批次结果
+                    yield f"data: {json.dumps(batch_result, ensure_ascii=False)}\n\n"
+                    # 强制刷新确保事件立即发送到客户端
+                    sys.stdout.flush()
+                else:
+                    # 最终结果，补充文件信息
+                    batch_result["overall_progress"] = 100
+                    batch_result["filename1"] = filename1
+                    batch_result["filename2"] = filename2
+                    batch_result["format1"] = FILE_TYPE_LABELS.get(fmt1, fmt1.upper())
+                    batch_result["format2"] = FILE_TYPE_LABELS.get(fmt2, fmt2.upper())
+                    batch_result["size1"] = len(text1)
+                    batch_result["size2"] = len(text2)
+                    batch_result["char_count1"] = len(text1)
+                    batch_result["char_count2"] = len(text2)
+                    batch_result["word_count1"] = len(text1.replace(" ", ""))
+                    batch_result["word_count2"] = len(text2.replace(" ", ""))
+                    
+                    # 统计不同相似度级别的段落数
+                    high_count = sum(1 for p in batch_result.get("paired_paras", []) if p["similarity"] >= 0.9)
+                    medium_count = sum(1 for p in batch_result.get("paired_paras", []) if 0.5 <= p["similarity"] < 0.9)
+                    low_count = sum(1 for p in batch_result.get("paired_paras", []) if p["similarity"] < 0.5)
+                    batch_result["high_similar_count"] = high_count
+                    batch_result["medium_similar_count"] = medium_count
+                    batch_result["low_similar_count"] = low_count
+                    
+                    # 缓存用于导出
+                    cache_id = str(uuid.uuid4())
+                    final_for_cache = batch_result.copy()
+                    final_for_cache.pop("all_matches", None)
+                    final_for_cache.pop("matrix_partial", None)
+                    comparison_cache[cache_id] = final_for_cache
+                    batch_result["cache_id"] = cache_id
+                    
+                    # 发送最终结果
+                    yield f"data: {json.dumps(batch_result, ensure_ascii=False)}\n\n"
+                    sys.stdout.flush()
+        except Exception as e:
+            error_result = {"type": "error", "error": str(e)}
+            yield f"data: {json.dumps(error_result, ensure_ascii=False)}\n\n"
+        finally:
+            # 清理上传文件
+            try:
+                os.remove(path1)
+                os.remove(path2)
+            except OSError:
+                pass
     
     return Response(
         stream_with_context(generate()),
@@ -437,3 +682,4 @@ if __name__ == "__main__":
     
     # 启动Flask服务器
     app.run(debug=False, host="127.0.0.1", port=port)
+

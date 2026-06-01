@@ -5,3 +5,7 @@ uploads/
 build/
 *.spec
 dist/
+
+# 测试文件
+test_*.py
+test_*.txt

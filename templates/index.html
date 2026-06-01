@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>文件比较工具 v2.1</title>
+<title>文件比较工具 v{{ version }}</title>
 <style>
   :root {
     --bg: #f0f2f5;
@@ -36,7 +36,22 @@
     padding: 32px 24px;
     text-align: center;
   }
+  .header-content {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
   .header h1 { font-size: 28px; font-weight: 700; letter-spacing: -.5px; }
+  .version-badge {
+    display: inline-block;
+    padding: 4px 12px;
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.9;
+  }
   .header p { margin-top: 8px; opacity: .85; font-size: 15px; }
 
   .container { max-width: 1200px; margin: 0 auto; padding: 24px 16px; }
@@ -249,28 +264,6 @@
     text-align: center;
   }
 
-  .similarity-gauge {
-    width: 180px;
-    height: 180px;
-    border-radius: 50%;
-    margin: 0 auto 16px;
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-direction: column;
-  }
-  .similarity-gauge .gauge-value {
-    font-size: 40px;
-    font-weight: 800;
-    line-height: 1;
-  }
-  .similarity-gauge .gauge-label {
-    font-size: 14px;
-    color: var(--text-secondary);
-    margin-top: 4px;
-  }
-
   .summary-stats {
     display: flex;
     justify-content: center;
@@ -283,6 +276,118 @@
   }
   .summary-stats .stat .num { font-size: 22px; font-weight: 700; }
   .summary-stats .stat .desc { font-size: 13px; color: var(--text-secondary); }
+  
+  /* 文件信息表格布局 */
+  .file-info-container {
+    margin-top: 20px;
+    overflow-x: auto;
+  }
+  .file-info-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .file-info-table th,
+  .file-info-table td {
+    padding: 14px 18px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  .file-info-table th {
+    background: var(--bg);
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
+  .file-info-table th:first-child {
+    width: 120px;
+    min-width: 120px;
+  }
+  .file-info-table th.file1-col {
+    background: rgba(99, 102, 241, 0.1);
+    color: #6366f1;
+  }
+  .file-info-table th.file2-col {
+    background: rgba(245, 158, 11, 0.1);
+    color: #f59e0b;
+  }
+  .file-info-table tr:last-child td {
+    border-bottom: none;
+  }
+  .file-info-table .info-label {
+    color: var(--text-secondary);
+    font-size: 14px;
+  }
+  .file-info-table .info-value {
+    font-weight: 600;
+    color: var(--text-primary);
+    font-size: 14px;
+  }
+  .file-info-table .filename-cell {
+    font-family: monospace;
+    font-size: 13px;
+    word-break: break-all;
+  }
+  
+  /* 比较结果统计 */
+  .compare-results {
+    margin-top: 20px;
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 20px;
+  }
+  .compare-results h4 {
+    margin-bottom: 16px;
+    font-size: 15px;
+    color: var(--text-primary);
+  }
+  .similarity-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  .similarity-table th,
+  .similarity-table td {
+    padding: 12px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  .similarity-table th {
+    background: var(--bg);
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
+  .similarity-table tr:last-child td {
+    border-bottom: none;
+  }
+  .similarity-table .color-indicator {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    display: inline-block;
+    margin-right: 8px;
+  }
+  .similarity-table .high .color-indicator { background: #FF5050; }
+  .similarity-table .medium .color-indicator { background: #FFCC00; }
+  .similarity-table .low .color-indicator { background: #E6E6E6; }
+  .similarity-table .level-name {
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+  .similarity-table .count-value {
+    font-weight: 700;
+    color: var(--text-primary);
+    font-size: 16px;
+  }
+  .similarity-table .percentage {
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
 
   /* Heatmap */
   .heatmap-section {
@@ -410,6 +515,13 @@
     font-size: 14px;
     color: white;
   }
+  .match-card .match-meta {
+    padding: 6px 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
   .match-card .match-body {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
@@ -507,22 +619,124 @@
   }
   @keyframes spin { to { transform: rotate(360deg); } }
 
+  /* Progress bar */
+  .progress-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    display: none;
+  }
+  .progress-overlay.visible {
+    display: flex;
+  }
+  .progress-container {
+    background: var(--card);
+    border-radius: var(--radius);
+    padding: 32px;
+    width: 480px;
+    max-width: 90%;
+    box-shadow: var(--shadow-lg);
+  }
+  .progress-header {
+    text-align: center;
+    margin-bottom: 24px;
+  }
+  .progress-header h3 {
+    font-size: 18px;
+    color: var(--text);
+    margin-bottom: 8px;
+  }
+  .progress-header p {
+    font-size: 14px;
+    color: var(--text-secondary);
+  }
+  .progress-bar {
+    width: 100%;
+    height: 12px;
+    background: var(--bg);
+    border-radius: 6px;
+    overflow: hidden;
+    margin-bottom: 8px;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--primary), #7c3aed);
+    border-radius: 6px;
+    transition: width 0.3s ease;
+    min-width: 0%;
+  }
+  .progress-info {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  .progress-stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+  }
+  .progress-stat {
+    text-align: center;
+  }
+  .progress-stat .label {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+  }
+  .progress-stat .value {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--primary);
+  }
+  .progress-cancel {
+    margin-top: 20px;
+    text-align: center;
+  }
+  .progress-cancel button {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    padding: 8px 24px;
+    border-radius: 6px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-size: 14px;
+    transition: all .2s;
+  }
+  .progress-cancel button:hover {
+    background: var(--border);
+  }
+
   /* Responsive */
   @media (max-width: 720px) {
     .upload-row, .text-input-row { grid-template-columns: 1fr; }
     .vs-badge { width: 36px; height: 36px; font-size: 16px; align-self: center; }
     .match-card .match-body { grid-template-columns: 1fr; }
     .para-row { grid-template-columns: 1fr; }
-    .similarity-gauge { width: 140px; height: 140px; }
-    .similarity-gauge .gauge-value { font-size: 30px; }
+
   }
 </style>
 </head>
 <body>
 
 <div class="header">
-  <h1>文件比较工具</h1>
+  <div class="header-content">
+    <h1>文件比较工具</h1>
+    <span class="version-badge">v{{ version }}</span>
+  </div>
   <p>上传两个文件，智能分段并提取向量进行语义相似度对比</p>
+  <p style="font-size:13px;opacity:.7;margin-top:4px">支持格式：.docx / .txt / .md / .py / .js / .json / .csv / .html / .pdf 等（暂不支持 .doc 格式）</p>
 </div>
 
 <div class="container">
@@ -548,7 +762,7 @@
         <button class="change-btn" onclick="event.stopPropagation();resetFile(1)">重新选择</button>
       </div>
     </div>
-    <input type="file" id="file1" accept=".txt,.md,.py,.js,.ts,.html,.css,.json,.xml,.csv,.docx,.doc,.pdf" style="display:none" onchange="onFileSelect(1, this)">
+    <input type="file" id="file1" accept=".txt,.md,.py,.js,.ts,.html,.css,.json,.xml,.csv,.docx,.pdf" style="display:none" onchange="onFileSelect(1, this)">
     <div class="vs-badge">VS</div>
     <div id="zone2" class="upload-zone" onclick="document.getElementById('file2').click()">
       <div class="icon">
@@ -588,6 +802,36 @@
   <!-- Error -->
   <div class="error-msg" id="errorMsg"></div>
 
+  <!-- Progress overlay for streaming comparison -->
+  <div class="progress-overlay" id="progressOverlay">
+    <div class="progress-container">
+      <div class="progress-header">
+        <h3>正在比较文件...</h3>
+        <p id="progressStatus">正在处理段落到向量转换...</p>
+      </div>
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <div class="progress-info">
+        <span id="progressText">0%</span>
+        <span id="progressDetail">0 / 0 段落</span>
+      </div>
+      <div class="progress-stats">
+        <div class="progress-stat">
+          <div class="label">当前平均相似度</div>
+          <div class="value" id="progressAvgSim">-</div>
+        </div>
+        <div class="progress-stat">
+          <div class="label">最高相似度</div>
+          <div class="value" id="progressMaxSim">-</div>
+        </div>
+      </div>
+      <div class="progress-cancel">
+        <button id="btnCancelCompare" onclick="cancelCompare()">取消比较</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Results -->
   <div class="results" id="results">
     <div class="export-section">
@@ -595,14 +839,16 @@
     </div>
 
     <div class="summary-card">
-      <div class="similarity-gauge" id="gauge">
-        <div class="gauge-value" id="gaugeVal">0%</div>
-        <div class="gauge-label">最优匹配相似度</div>
-      </div>
-      <p style="font-size:13px;color:var(--text-secondary);margin:4px 0 -12px">
-        基于段落最优配对，不受顺序影响
-      </p>
       <div class="summary-stats" id="summaryStats"></div>
+    </div>
+
+    <!-- 文件信息左右分栏 -->
+    <div class="file-info-container" id="fileInfoContainer"></div>
+
+    <!-- 比较结果统计 -->
+    <div class="compare-results" id="compareResults">
+      <h4>比较结果统计</h4>
+      <table class="similarity-table" id="similarityTable"></table>
     </div>
 
     <div class="heatmap-section">
@@ -614,7 +860,7 @@
     </div>
 
     <div class="matches-section">
-      <h3>最佳匹配段落</h3>
+      <h3>高相似度段落</h3>
       <div id="matchesContainer"></div>
     </div>
 
@@ -657,6 +903,12 @@
   const state = { file1: null, file2: null };
   let mode = 'file';
   let currentResult = null;
+  let eventSource = null;
+  let isStreaming = false;
+  let partialMatrix = [];
+  let streamingContext = null;
+  let streamingBestMatches = [];
+  let streamingPairedParas = [];
 
   function setMode(m) {
     mode = m;
@@ -685,7 +937,7 @@
   function getFormatInfo(filename) {
     const ext = filename.split('.').pop().toLowerCase();
     const map = {
-      docx: 'docx', doc: 'docx', pdf: 'pdf', xlsx: 'xlsx',
+      docx: 'docx', doc: 'doc', pdf: 'pdf', xlsx: 'xlsx',
       pptx: 'pptx', txt: 'text', md: 'text', py: 'text',
       js: 'text', ts: 'text', html: 'text', css: 'text',
       json: 'text', xml: 'text', csv: 'text', yml: 'text', yaml: 'text',
@@ -701,6 +953,15 @@
   function onFileSelect(idx, input) {
     if (!input.files || !input.files[0]) return;
     const file = input.files[0];
+    
+    // 检查是否为 .doc 格式（旧版 Word 二进制格式）
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (ext === 'doc') {
+      showError('暂不支持 .doc 格式（旧版 Word 二进制格式）。请使用 Microsoft Word 或其他工具将其转换为 .docx 格式后再进行比较。');
+      input.value = '';
+      return;
+    }
+    
     state['file' + idx] = file;
 
     const zone = document.getElementById('zone' + idx);
@@ -779,37 +1040,688 @@
     document.getElementById('errorMsg').style.display = 'none';
     document.getElementById('results').classList.remove('visible');
 
-    try {
-      let data;
-      if (mode === 'file') {
-        const fd = new FormData();
-        fd.append('file1', state.file1);
-        fd.append('file2', state.file2);
-        const resp = await fetch('/compare', { method: 'POST', body: fd });
-        data = await resp.json();
-      } else {
-        const resp = await fetch('/compare-text', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text1: document.getElementById('text1').value,
-            text2: document.getElementById('text2').value,
-          }),
-        });
-        data = await resp.json();
-      }
+    // 立即显示进度覆盖层
+    showProgressOverlay();
 
-      if (data.error) {
-        showError(data.error);
-        return;
+    // 检查是否需要流式比较（文件超过50KB）
+    const useStreaming = mode === 'file' && 
+      (state.file1.size > 50 * 1024 || state.file2.size > 50 * 1024);
+
+    if (useStreaming) {
+      // 使用流式比较
+      await doStreamingCompare();
+    } else {
+      // 使用普通比较
+      try {
+        let data;
+        if (mode === 'file') {
+          const fd = new FormData();
+          fd.append('file1', state.file1);
+          fd.append('file2', state.file2);
+          const resp = await fetch('/compare', { method: 'POST', body: fd });
+          data = await resp.json();
+        } else {
+          const resp = await fetch('/compare-text', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text1: document.getElementById('text1').value,
+              text2: document.getElementById('text2').value,
+            }),
+          });
+          data = await resp.json();
+        }
+
+        if (data.error) {
+          showError(data.error);
+          return;
+        }
+        renderResults(data);
+      } catch (e) {
+        showError('请求失败: ' + e.message);
+      } finally {
+        hideProgressOverlay();
+        btn.classList.remove('loading');
+        btn.textContent = '开始比较';
       }
-      renderResults(data);
+    }
+  }
+
+  function cancelCompare() {
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+    isStreaming = false;
+    hideProgressOverlay();
+    const btn = document.getElementById('btnCompare');
+    btn.classList.remove('loading');
+    btn.textContent = '开始比较';
+  }
+
+  function showProgressOverlay() {
+    document.getElementById('progressOverlay').classList.add('visible');
+    document.getElementById('progressFill').style.width = '0%';
+    document.getElementById('progressText').textContent = '0%';
+    document.getElementById('progressDetail').textContent = '0 / 0 段落';
+    document.getElementById('progressAvgSim').textContent = '-';
+    document.getElementById('progressMaxSim').textContent = '-';
+    document.getElementById('progressStatus').textContent = '正在初始化...';
+    streamingBestMatches = [];
+    streamingPairedParas = [];
+    partialMatrix = [];
+  }
+
+  function hideProgressOverlay() {
+    document.getElementById('progressOverlay').classList.remove('visible');
+  }
+
+  function updateProgress(info) {
+    // 使用 overall_progress（0-100）更新进度条
+    const progress = info.overall_progress !== undefined ? info.overall_progress : info.progress;
+    document.getElementById('progressFill').style.width = progress + '%';
+    document.getElementById('progressText').textContent = progress + '%';
+    document.getElementById('progressDetail').textContent = 
+      `${info.processed_paras || 0} / ${info.total_paras1 || 0} 段落`;
+    
+    if (info.current_avg_similarity !== undefined) {
+      document.getElementById('progressAvgSim').textContent = 
+        (info.current_avg_similarity * 100).toFixed(1) + '%';
+    }
+    if (info.current_max_similarity !== undefined) {
+      document.getElementById('progressMaxSim').textContent = 
+        (info.current_max_similarity * 100).toFixed(1) + '%';
+    }
+    
+    // 根据进度范围显示不同的状态消息
+    const statusMap = {
+      0: '正在读取文件...',
+      20: '开始分析文件内容...',
+      25: '正在提取文本特征...',
+      40: '正在进行向量化...',
+      55: '正在计算相似度矩阵...',
+      75: '正在分析匹配结果...',
+      90: '正在生成报告...',
+      98: '即将完成...',
+    };
+    for (const [threshold, msg] of Object.entries(statusMap)) {
+      if (progress >= parseInt(threshold)) {
+        document.getElementById('progressStatus').textContent = msg;
+      }
+    }
+  }
+
+  async function doStreamingCompare() {
+    isStreaming = true;
+    partialMatrix = [];
+    streamingContext = null;
+    
+    showProgressOverlay();
+    
+    try {
+      if (mode === 'file') {
+        await streamFileCompare();
+      } else {
+        await streamTextCompare();
+      }
     } catch (e) {
-      showError('请求失败: ' + e.message);
+      if (!isStreaming) return; // 用户取消
+      showError('流式比较失败: ' + e.message);
     } finally {
+      isStreaming = false;
+      hideProgressOverlay();
+      const btn = document.getElementById('btnCompare');
       btn.classList.remove('loading');
       btn.textContent = '开始比较';
     }
+  }
+
+  async function streamFileCompare() {
+    return new Promise((resolve, reject) => {
+      const fd = new FormData();
+      fd.append('file1', state.file1);
+      fd.append('file2', state.file2);
+
+      // 使用 fetch + ReadableStream 实现流式读取
+      fetch('/compare-stream-file', {
+        method: 'POST',
+        body: fd,
+      }).then(response => {
+        if (!response.ok) {
+          throw new Error('请求失败: ' + response.status);
+        }
+        
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let firstBatch = true;
+
+        function read() {
+          reader.read().then(({ done, value }) => {
+            if (done) {
+              resolve();
+              return;
+            }
+            
+            buffer += decoder.decode(value, { stream: true });
+            
+            // 解析 SSE 格式的数据（支持 event: 字段）
+            const lines = buffer.split('\n');
+            buffer = '';
+            let currentEvent = null;
+            let currentData = '';
+            
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              
+              if (line.startsWith('event:')) {
+                currentEvent = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                currentData = line.slice(5);
+              } else if (line === '') {
+                // 事件结束
+                if (currentData) {
+                  try {
+                    const data = JSON.parse(currentData);
+                    handleStreamingData(data, currentEvent, firstBatch);
+                    firstBatch = false;
+                  } catch (e) {
+                    console.error('解析流式数据失败:', e);
+                  }
+                }
+                currentEvent = null;
+                currentData = '';
+              } else {
+                // 续行数据
+                currentData += '\n' + line;
+              }
+            }
+            
+            // 保存未完成的行
+            if (currentEvent !== null || currentData) {
+              buffer = (currentEvent ? 'event: ' + currentEvent + '\n' : '') + 
+                       (currentData ? 'data:' + currentData : '');
+            }
+            
+            read();
+          }).catch(err => {
+            if (isStreaming) {
+              reject(err);
+            }
+          });
+        }
+        
+        read();
+      }).catch(err => {
+        if (isStreaming) {
+          reject(err);
+        }
+      });
+    });
+  }
+
+  async function streamTextCompare() {
+    return new Promise((resolve, reject) => {
+      const data = {
+        text1: document.getElementById('text1').value,
+        text2: document.getElementById('text2').value,
+      };
+
+      fetch('/compare-stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }).then(response => {
+        if (!response.ok) {
+          throw new Error('请求失败: ' + response.status);
+        }
+        
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let firstBatch = true;
+
+        function read() {
+          reader.read().then(({ done, value }) => {
+            if (done) {
+              resolve();
+              return;
+            }
+            
+            buffer += decoder.decode(value, { stream: true });
+            
+            // 解析 SSE 格式的数据（支持 event: 字段）
+            const lines = buffer.split('\n');
+            buffer = '';
+            let currentEvent = null;
+            let currentData = '';
+            
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              
+              if (line.startsWith('event:')) {
+                currentEvent = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                currentData = line.slice(5);
+              } else if (line === '') {
+                // 事件结束
+                if (currentData) {
+                  try {
+                    const data = JSON.parse(currentData);
+                    handleStreamingData(data, currentEvent, firstBatch);
+                    firstBatch = false;
+                  } catch (e) {
+                    console.error('解析流式数据失败:', e);
+                  }
+                }
+                currentEvent = null;
+                currentData = '';
+              } else {
+                // 续行数据
+                currentData += '\n' + line;
+              }
+            }
+            
+            // 保存未完成的行
+            if (currentEvent !== null || currentData) {
+              buffer = (currentEvent ? 'event: ' + currentEvent + '\n' : '') + 
+                       (currentData ? 'data:' + currentData : '');
+            }
+            
+            read();
+          }).catch(err => {
+            if (isStreaming) {
+              reject(err);
+            }
+          });
+        }
+        
+        read();
+      }).catch(err => {
+        if (isStreaming) {
+          reject(err);
+        }
+      });
+    });
+  }
+
+  function handleStreamingData(data, eventType, firstBatch) {
+    // 处理错误
+    if (data.type === 'error') {
+      showError(data.error);
+      isStreaming = false;
+      return;
+    }
+    
+    // 处理读取进度事件
+    if (eventType === 'reading_progress' || data.type === 'reading_progress') {
+      updateReadingProgress(data);
+      return;
+    }
+    
+    // 处理比较开始事件
+    if (eventType === 'compare_start' || data.type === 'compare_start') {
+      updateCompareStart(data);
+      return;
+    }
+    
+    // 处理批次结果（比较阶段）
+    if (data.type === 'batch') {
+      // 更新进度
+      updateProgress(data);
+      
+      // 立即显示结果区域
+      document.getElementById('results').classList.add('visible');
+      
+      // 累积矩阵数据
+      if (data.matrix_partial) {
+        partialMatrix.push(...data.matrix_partial);
+      }
+      
+      // 保存上下文信息（首次批次）
+      if (firstBatch && data.total_paras1 && data.total_paras2) {
+        streamingContext = {
+          filename1: data.filename1,
+          filename2: data.filename2,
+          format1: data.format1,
+          format2: data.format2,
+          size1: data.size1,
+          size2: data.size2,
+          total_paras1: data.total_paras1,
+          total_paras2: data.total_paras2,
+          char_count1: data.size1,
+          char_count2: data.size2,
+          word_count1: data.size1,
+          word_count2: data.size2,
+        };
+        // 首次批次立即显示文件信息和统计占位
+        renderFileInfo(streamingContext);
+        renderStatsPlaceholder();
+      }
+      
+      // 更新最佳匹配（去重，按相似度排序）
+      if (data.current_best_matches) {
+        streamingBestMatches = mergeAndSortMatches(streamingBestMatches, data.current_best_matches);
+        renderIncrementalMatches();
+      }
+      
+      // 生成部分段落配对数据
+      generatePartialParas(data);
+      
+      // 更新热力图
+      updateHeatmapIncremental(data);
+    } else if (data.type === 'final') {
+      // 最终结果，显示完整结果
+      currentResult = data;
+      renderResults(data);
+      hideProgressOverlay();
+    }
+  }
+  
+  // 合并并排序匹配结果（去重）
+  function mergeAndSortMatches(existing, newMatches) {
+    const seen = new Set();
+    const merged = [...existing];
+    for (const m of newMatches) {
+      const key = `${m.idx1}_${m.idx2}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(m);
+      }
+    }
+    return merged.sort((a, b) => b.similarity - a.similarity).slice(0, 30);
+  }
+  
+  // 生成部分段落配对数据
+  function generatePartialParas(data) {
+    if (!data.current_best_matches) return;
+    for (const m of data.current_best_matches.slice(0, 20)) {
+      const key = `${m.idx1}_${m.idx2}`;
+      const exists = streamingPairedParas.some(p => `${p.idx1}_${p.idx2}` === key);
+      if (!exists) {
+        streamingPairedParas.push({
+          idx1: m.idx1,
+          idx2: m.idx2,
+          similarity: m.similarity,
+          para1: m.para1,
+          para2: m.para2
+        });
+      }
+    }
+    streamingPairedParas = streamingPairedParas.sort((a, b) => b.similarity - a.similarity).slice(0, 50);
+    renderIncrementalParas();
+  }
+  
+  // 渲染部分高相似度段落
+  function renderIncrementalMatches() {
+    const container = document.getElementById('matchesContainer');
+    const highMatches = streamingBestMatches.filter(m => m.similarity >= 0.9);
+    if (!highMatches.length) {
+      container.innerHTML = '<p style="color:var(--text-secondary);padding:12px;">暂无高相似度段落（≥90%）</p>';
+      return;
+    }
+    container.innerHTML = highMatches.slice(0, 15).map((m, idx) => {
+      const pct = (m.similarity * 100).toFixed(1);
+      const bg = simColor(m.similarity);
+      const paraInfo1 = `文件1 - 段落${m.idx1 + 1}`;
+      const paraInfo2 = `文件2 - 段落${m.idx2 + 1}`;
+      return `
+        <div class="match-card" style="margin-bottom:16px;padding:12px;background:#f8fafc;border-radius:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span style="font-size:12px;color:#64748b;">${paraInfo1} ↔ ${paraInfo2}</span>
+            <span class="match-score" style="background:${bg};padding:2px 8px;border-radius:4px;font-size:12px;">${pct}%</span>
+          </div>
+          <div class="match-body" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="background:white;padding:8px;border-radius:4px;border-left:3px solid #4f46e5;">
+              <div style="font-size:11px;color:#64748b;margin-bottom:4px;">${paraInfo1}</div>
+              <div style="line-height:1.6;">${highlightCommonParts(m.para1, m.para2)}</div>
+            </div>
+            <div style="text-align:center;color:#94a3b8;">↕</div>
+            <div style="background:white;padding:8px;border-radius:4px;border-left:3px solid #7c3aed;">
+              <div style="font-size:11px;color:#64748b;margin-bottom:4px;">${paraInfo2}</div>
+              <div style="line-height:1.6;">${highlightCommonParts(m.para2, m.para1)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+  
+  // 渲染部分逐段对比
+  function renderIncrementalParas() {
+    const container = document.getElementById('paraList');
+    if (!streamingPairedParas.length) {
+      container.innerHTML = '<p style="color:var(--text-secondary);padding:12px;">暂无配对段落</p>';
+      return;
+    }
+    let html = '';
+    streamingPairedParas.forEach((p, k) => {
+      const pct = (p.similarity * 100).toFixed(1);
+      const color = simColor(p.similarity);
+      const paraInfo1 = `段${p.idx1 + 1}`;
+      const paraInfo2 = `段${p.idx2 + 1}`;
+      html += `
+        <div class="para-row">
+          <div class="para-text"><strong style="font-size:10px;color:var(--text-secondary)">${paraInfo1}</strong><br>${escHtml(p.para1)}</div>
+          <div class="para-score" style="color:${color};flex-direction:column;gap:2px;">
+            <span>${pct}%</span>
+            <span style="font-size:10px;font-weight:400;color:var(--text-secondary)">${paraInfo2}</span>
+          </div>
+          <div class="para-text"><strong style="font-size:10px;color:var(--text-secondary)">${paraInfo2}</strong><br>${escHtml(p.para2)}</div>
+        </div>
+      `;
+    });
+    container.innerHTML = html;
+  }
+  
+  // 渲染文件信息
+  function renderFileInfo(ctx) {
+    if (!ctx) return;
+    const container = document.getElementById('fileInfoContainer');
+    const html = `
+      <table class="file-info-table">
+        <thead>
+          <tr>
+            <th>信息</th>
+            <th class="file1-col">文件1</th>
+            <th class="file2-col">文件2</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="info-label">文件名称</span></td>
+            <td><span class="info-value filename-cell">${ctx.filename1 || '文件1'} ${ctx.format1 ? `<span class="format-badge" style="font-size:10px">${ctx.format1}</span>` : ''}</span></td>
+            <td><span class="info-value filename-cell">${ctx.filename2 || '文件2'} ${ctx.format2 ? `<span class="format-badge" style="font-size:10px">${ctx.format2}</span>` : ''}</span></td>
+          </tr>
+          <tr>
+            <td><span class="info-label">字数</span></td>
+            <td><span class="info-value">${ctx.char_count1 ? ctx.char_count1.toLocaleString() : '-'}</span></td>
+            <td><span class="info-value">${ctx.char_count2 ? ctx.char_count2.toLocaleString() : '-'}</span></td>
+          </tr>
+          <tr>
+            <td><span class="info-label">段落数</span></td>
+            <td><span class="info-value">${ctx.total_paras1 || 0}</span></td>
+            <td><span class="info-value">${ctx.total_paras2 || 0}</span></td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+    container.innerHTML = html;
+  }
+  
+  // 渲染占位统计
+  function renderStatsPlaceholder() {
+    const el = document.getElementById('summaryStats');
+    el.innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
+        <div style="padding:16px;background:#fff;border-radius:8px;text-align:center;">
+          <div style="font-size:24px;font-weight:700;color:#94a3b8">计算中...</div>
+          <div style="font-size:13px;color:#64748b">比较用时</div>
+        </div>
+        <div style="padding:16px;background:#fff;border-radius:8px;text-align:center;">
+          <div style="font-size:24px;font-weight:700;color:#94a3b8">等待中...</div>
+          <div style="font-size:13px;color:#64748b">整体相似度</div>
+        </div>
+        <div style="padding:16px;background:#fff;border-radius:8px;text-align:center;">
+          <div style="font-size:24px;font-weight:700;color:#94a3b8">等待中...</div>
+          <div style="font-size:13px;color:#64748b">高相似度段落</div>
+        </div>
+        <div style="padding:16px;background:#fff;border-radius:8px;text-align:center;">
+          <div style="font-size:24px;font-weight:700;color:#94a3b8">等待中...</div>
+          <div style="font-size:13px;color:#64748b">中相似度段落</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function updateReadingProgress(data) {
+    // 更新进度条
+    document.getElementById('progressFill').style.width = data.overall_progress + '%';
+    document.getElementById('progressText').textContent = data.overall_progress + '%';
+    
+    // 更新详细信息
+    const detailText = `正在读取 ${data.filename} (${formatBytes(data.bytes_read)} / ${formatBytes(data.file_size)})`;
+    document.getElementById('progressDetail').textContent = detailText;
+    
+    // 更新状态信息
+    document.getElementById('progressStatus').textContent = data.status_message || `正在读取 ${data.filename}... ${data.progress}%`;
+    
+    // 清除相似度信息（读取阶段不显示）
+    document.getElementById('progressAvgSim').textContent = '-';
+    document.getElementById('progressMaxSim').textContent = '-';
+  }
+
+  function updateCompareStart(data) {
+    // 更新进度（20%）
+    document.getElementById('progressFill').style.width = '20%';
+    document.getElementById('progressText').textContent = '20%';
+    document.getElementById('progressDetail').textContent = '开始分析文件内容...';
+    document.getElementById('progressStatus').textContent = data.status_message || '正在初始化比较引擎...';
+    document.getElementById('progressAvgSim').textContent = '-';
+    document.getElementById('progressMaxSim').textContent = '-';
+  }
+
+  function formatBytes(bytes) {
+    if (bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  }
+
+  function updateHeatmapIncremental(batchData) {
+    const container = document.getElementById('heatmapContainer');
+    const n1 = batchData.total_paras1;
+    const n2 = batchData.total_paras2;
+
+    if (n1 > 100 || n2 > 100) {
+      container.innerHTML = `<p style="color:var(--text-secondary);font-size:13px">段落数量较多 (${n1}×${n2})，已跳过矩阵渲染</p>`;
+      return;
+    }
+
+    const displayN1 = Math.min(n1, 40);
+    const displayN2 = Math.min(n2, 40);
+    
+    // 构建热力图HTML
+    let html = '<table class="heatmap-table"><tr><th></th>';
+    for (let j = 0; j < displayN2; j++) {
+      html += `<th title="文件2 段落 ${j+1}">${j+1}</th>`;
+    }
+    html += '</tr>';
+
+    // 只渲染已处理的行
+    for (let i = 0; i < Math.min(partialMatrix.length, displayN1); i++) {
+      html += `<tr><th title="文件1 段落 ${i+1}">${i+1}</th>`;
+      const row = partialMatrix[i];
+      for (let j = 0; j < displayN2; j++) {
+        const sim = row ? (j < row.length ? row[j] : 0) : 0;
+        const bg = simColor(sim);
+        html += `<td class="heatmap-cell" style="background:${bg}" title="段${i+1} ↔ 段${j+1}: ${(sim*100).toFixed(1)}%" onclick="highlightCells(${i}, ${j})">${(sim*100).toFixed(0)}</td>`;
+      }
+      html += '</tr>';
+    }
+    
+    // 未处理的行显示占位符
+    for (let i = partialMatrix.length; i < displayN1; i++) {
+      html += `<tr><th title="文件1 段落 ${i+1}">${i+1}</th>`;
+      for (let j = 0; j < displayN2; j++) {
+        html += `<td class="heatmap-cell" style="background:#f1f5f9;color:#94a3b8">-</td>`;
+      }
+      html += '</tr>';
+    }
+    
+    html += '</table>';
+    
+    // 添加颜色图例
+    html += `
+      <div class="color-legend">
+        <span style="font-weight:600;color:var(--text-secondary)">相似度颜色：</span>
+        <div class="legend-item">
+          <div class="legend-color" style="background:rgb(255, 100, 100)"></div>
+          <span>高相似度 (≥90%)</span>
+        </div>
+        <div class="legend-item">
+          <div class="legend-color" style="background:rgb(255, 200, 60)"></div>
+          <span>中相似度 (30%-90%)</span>
+        </div>
+        <div class="legend-item">
+          <div class="legend-color" style="background:rgb(120, 255, 100)"></div>
+          <span>低相似度 (&lt;30%)</span>
+        </div>
+        <span style="color:var(--text-secondary);margin-left:auto;font-size:12px">点击单元格可高亮显示对应段落</span>
+      </div>
+    `;
+    
+    container.innerHTML = html;
+    
+    // 更新摘要统计（如果有上下文）
+    if (streamingContext) {
+      updateStreamingSummary(batchData);
+    }
+  }
+
+  function updateStreamingSummary(batchData) {
+    const fmt1 = streamingContext.format1 ? `<span class="format-badge" style="font-size:10px">${streamingContext.format1}</span>` : '';
+    const fmt2 = streamingContext.format2 ? `<span class="format-badge" style="font-size:10px">${streamingContext.format2}</span>` : '';
+    
+    const charCount1 = streamingContext.char_count1 ? streamingContext.char_count1.toLocaleString() : '-';
+    const charCount2 = streamingContext.char_count2 ? streamingContext.char_count2.toLocaleString() : '-';
+    
+    document.getElementById('summaryStats').innerHTML = `
+      <div class="stat"><div class="num">计算中...</div><div class="desc">比较用时</div></div>
+      <div class="stat"><div class="num">${(batchData.current_max_similarity * 100).toFixed(1)}%</div><div class="desc">最高相似度</div></div>
+      <div class="stat"><div class="num">${(batchData.current_avg_similarity * 100).toFixed(1)}%</div><div class="desc">当前平均相似度</div></div>
+      <div class="stat"><div class="num">${batchData.processed_paras}</div><div class="desc">已处理段落</div></div>
+    `;
+
+    document.getElementById('fileInfoContainer').innerHTML = `
+      <table class="file-info-table">
+        <thead>
+          <tr>
+            <th>信息</th>
+            <th class="file1-col">文件1</th>
+            <th class="file2-col">文件2</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="info-label">文件名称</span></td>
+            <td><span class="info-value filename-cell">${streamingContext.filename1 || '文件1'} ${fmt1}</span></td>
+            <td><span class="info-value filename-cell">${streamingContext.filename2 || '文件2'} ${fmt2}</span></td>
+          </tr>
+          <tr>
+            <td><span class="info-label">字数</span></td>
+            <td><span class="info-value">${charCount1}</span></td>
+            <td><span class="info-value">${charCount2}</span></td>
+          </tr>
+          <tr>
+            <td><span class="info-label">段落数</span></td>
+            <td><span class="info-value">${streamingContext.total_paras1 || 0}</span></td>
+            <td><span class="info-value">${streamingContext.total_paras2 || 0}</span></td>
+          </tr>
+        </tbody>
+      </table>
+    `;
   }
 
   function showError(msg) {
@@ -951,24 +1863,95 @@
     currentResult = data;
     document.getElementById('results').classList.add('visible');
 
-    // Gauge
-    const pct = (data.overall_similarity * 100).toFixed(1);
-    document.getElementById('gaugeVal').textContent = pct + '%';
-    const hue = 120 * data.overall_similarity;
-    const gauge = document.getElementById('gauge');
-    gauge.style.background = `conic-gradient(hsl(${hue}, 80%, 50%) ${pct}%, #e2e8f0 ${pct}%)`;
-
     // Stats
     const fmt1 = data.format1 ? `<span class="format-badge" style="font-size:10px">${data.format1}</span>` : '';
     const fmt2 = data.format2 ? `<span class="format-badge" style="font-size:10px">${data.format2}</span>` : '';
     const nMatched = Math.min(data.num_paras1, data.num_paras2);
     const avgBest = data.avg_best_f1 ? (data.avg_best_f1 * 100).toFixed(1) + '%' : '-';
+    
+    // 基本信息统计
+    const charCount1 = data.char_count1 ? data.char_count1.toLocaleString() : '-';
+    const charCount2 = data.char_count2 ? data.char_count2.toLocaleString() : '-';
+    const compareTime = data.compare_time ? data.compare_time + '秒' : '-';
+    
     document.getElementById('summaryStats').innerHTML = `
-      <div class="stat"><div class="num">${data.filename1 || '文件1'}</div><div class="desc">${fmt1} ${data.num_paras1} 段</div></div>
-      <div class="stat"><div class="num">${(data.max_similarity * 100).toFixed(1)}%</div><div class="desc">最高段落相似度</div></div>
-      <div class="stat"><div class="num">${data.filename2 || '文件2'}</div><div class="desc">${fmt2} ${data.num_paras2} 段</div></div>
-      <div class="stat"><div class="num">${avgBest}</div><div class="desc">文件1最佳匹配均值</div></div>
-      <div class="stat"><div class="num">${nMatched}</div><div class="desc">段落配对数量</div></div>
+      <div class="stat"><div class="num">${compareTime}</div><div class="desc">比较用时</div></div>
+      <div class="stat"><div class="num">${(data.max_similarity * 100).toFixed(1)}%</div><div class="desc">最高相似度</div></div>
+      <div class="stat"><div class="num">${avgBest}</div><div class="desc">平均最佳匹配</div></div>
+      <div class="stat"><div class="num">${nMatched}</div><div class="desc">配对段落数</div></div>
+    `;
+
+    // 文件信息表格
+    document.getElementById('fileInfoContainer').innerHTML = `
+      <table class="file-info-table">
+        <thead>
+          <tr>
+            <th>信息</th>
+            <th class="file1-col">文件1</th>
+            <th class="file2-col">文件2</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="info-label">文件名称</span></td>
+            <td><span class="info-value filename-cell">${data.filename1 || '文件1'} ${fmt1}</span></td>
+            <td><span class="info-value filename-cell">${data.filename2 || '文件2'} ${fmt2}</span></td>
+          </tr>
+          <tr>
+            <td><span class="info-label">字数</span></td>
+            <td><span class="info-value">${charCount1}</span></td>
+            <td><span class="info-value">${charCount2}</span></td>
+          </tr>
+          <tr>
+            <td><span class="info-label">段落数</span></td>
+            <td><span class="info-value">${data.num_paras1 || 0}</span></td>
+            <td><span class="info-value">${data.num_paras2 || 0}</span></td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+
+    // 比较结果统计 - 表格形式
+    const highCount = data.high_similar_count || 0;
+    const mediumCount = data.medium_similar_count || 0;
+    const lowCount = data.low_similar_count || 0;
+    const total = highCount + mediumCount + lowCount;
+    
+    document.getElementById('similarityTable').innerHTML = `
+      <thead>
+        <tr>
+          <th>相似度级别</th>
+          <th>范围</th>
+          <th>段落数</th>
+          <th>占比</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="high">
+          <td><span class="color-indicator"></span><span class="level-name">高相似度</span></td>
+          <td>≥90%</td>
+          <td><span class="count-value">${highCount}</span></td>
+          <td><span class="percentage">${total > 0 ? ((highCount / total) * 100).toFixed(1) : 0}%</span></td>
+        </tr>
+        <tr class="medium">
+          <td><span class="color-indicator"></span><span class="level-name">中相似度</span></td>
+          <td>50%-90%</td>
+          <td><span class="count-value">${mediumCount}</span></td>
+          <td><span class="percentage">${total > 0 ? ((mediumCount / total) * 100).toFixed(1) : 0}%</span></td>
+        </tr>
+        <tr class="low">
+          <td><span class="color-indicator"></span><span class="level-name">低相似度</span></td>
+          <td><50%</td>
+          <td><span class="count-value">${lowCount}</span></td>
+          <td><span class="percentage">${total > 0 ? ((lowCount / total) * 100).toFixed(1) : 0}%</span></td>
+        </tr>
+        <tr style="background: var(--bg);">
+          <td><strong>合计</strong></td>
+          <td>-</td>
+          <td><strong>${total}</strong></td>
+          <td><strong>100%</strong></td>
+        </tr>
+      </tbody>
     `;
 
     // Heatmap
@@ -1034,23 +2017,37 @@
 
   function renderMatches(data) {
     const container = document.getElementById('matchesContainer');
-    const matches = data.best_matches || [];
+    const allMatches = data.best_matches || [];
+    
+    // 只显示高相似度（>=0.9）的段落
+    const highMatches = allMatches.filter(m => m.similarity >= 0.9);
 
-    if (!matches.length) {
-      container.innerHTML = '<p style="color:var(--text-secondary)">无匹配结果</p>';
+    if (!highMatches.length) {
+      container.innerHTML = '<p style="color:var(--text-secondary)">无高相似度段落（>=90%）</p>';
       return;
     }
 
-    container.innerHTML = matches.slice(0, 15).map((m, idx) => {
+    container.innerHTML = highMatches.slice(0, 15).map((m, idx) => {
       const pct = (m.similarity * 100).toFixed(1);
       const bg = simColor(m.similarity);
+      const paraInfo1 = `文件1 - 段落${m.idx1 + 1}`;
+      const paraInfo2 = `文件2 - 段落${m.idx2 + 1}`;
       return `
-        <div class="match-card">
-          <div class="match-score" style="background:${bg}">#${idx+1} ${pct}%</div>
-          <div class="match-body">
-            <div class="match-para">${escHtml(m.para1)}</div>
-            <div class="match-sep">↔</div>
-            <div class="match-para">${escHtml(m.para2)}</div>
+        <div class="match-card" style="margin-bottom:16px;padding:12px;background:#f8fafc;border-radius:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span style="font-size:12px;color:#64748b;">${paraInfo1} ↔ ${paraInfo2}</span>
+            <span class="match-score" style="background:${bg};padding:2px 8px;border-radius:4px;font-size:12px;">${pct}%</span>
+          </div>
+          <div class="match-body" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="background:white;padding:8px;border-radius:4px;border-left:3px solid #4f46e5;">
+              <div style="font-size:11px;color:#64748b;margin-bottom:4px;">${paraInfo1}</div>
+              <div style="line-height:1.6;">${highlightCommonParts(m.para1, m.para2)}</div>
+            </div>
+            <div style="text-align:center;color:#94a3b8;">↕</div>
+            <div style="background:white;padding:8px;border-radius:4px;border-left:3px solid #7c3aed;">
+              <div style="font-size:11px;color:#64748b;margin-bottom:4px;">${paraInfo2}</div>
+              <div style="line-height:1.6;">${highlightCommonParts(m.para2, m.para1)}</div>
+            </div>
           </div>
         </div>
       `;
@@ -1070,14 +2067,16 @@
     paired.forEach((p, k) => {
       const pct = (p.similarity * 100).toFixed(1);
       const color = simColor(p.similarity);
+      const paraInfo1 = `段${p.idx1 + 1}`;
+      const paraInfo2 = `段${p.idx2 + 1}`;
       html += `
         <div class="para-row">
-          <div class="para-text"><strong style="font-size:11px;color:var(--text-secondary)">段${p.idx1+1}</strong><br>${escHtml(p.para1)}</div>
+          <div class="para-text"><strong style="font-size:11px;color:var(--text-secondary)">${paraInfo1}</strong><br>${escHtml(p.para1)}</div>
           <div class="para-score" style="color:${color};flex-direction:column;gap:2px">
             <span>${pct}%</span>
-            <span style="font-size:11px;font-weight:400;color:var(--text-secondary)">段${p.idx2+1}</span>
+            <span style="font-size:11px;font-weight:400;color:var(--text-secondary)">${paraInfo2}</span>
           </div>
-          <div class="para-text"><strong style="font-size:11px;color:var(--text-secondary)">段${p.idx2+1}</strong><br>${escHtml(p.para2)}</div>
+          <div class="para-text"><strong style="font-size:11px;color:var(--text-secondary)">${paraInfo2}</strong><br>${escHtml(p.para2)}</div>
         </div>
       `;
     });
